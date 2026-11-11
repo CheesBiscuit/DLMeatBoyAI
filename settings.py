@@ -1,12 +1,12 @@
 import pygame
 # Control
-lvl = 6
-train = False
+lvl = 1
+train = True
 get_nn_inputs = True
-max_alive_time = 7
-load_weights = True
+max_alive_time = 3
+load_weights = False
 render_blocks = False
-save_img = True
+save_img = False
 
 # Levels
 lvls = []
