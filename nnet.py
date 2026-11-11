@@ -1,3 +1,4 @@
+import os
 import random
 import numpy as np
 import scipy.special
@@ -33,6 +34,7 @@ class NNet:
         return final_outputs
 
     def save_weights(self):
+        os.makedirs('./weights', exist_ok=True)
         np.savetxt(f'./weights/input_hidden_{lvl}.txt',
                    self.weight_input_hidden, fmt='%5.4g', delimiter=',')
         np.savetxt(f'./weights/hidden_hidden_{lvl}.txt',
@@ -41,6 +43,7 @@ class NNet:
                    self.weight_hidden_output, fmt='%5.4g', delimiter=',')
 
     def load_weights(self):
+        os.makedirs('./weights', exist_ok=True)
         self.weight_input_hidden = np.loadtxt(
             f'./weights/input_hidden_{lvl}.txt', dtype=float, delimiter=',')
         self.weight_hidden_hidden = np.loadtxt(

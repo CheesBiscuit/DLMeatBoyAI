@@ -1,23 +1,44 @@
+import os
 from sys import exit
 import pygame
 import math
 
-tile_size = 15
-
 pygame.init()
 
-lvl = 8
+tile_size_x, tile_size_y = 10, 10
+current_tool = 'X'
+selected_saw_size = 1
+saws = []
 
-bg = pygame.image.load(f"lvl{lvl}.jpg")
-width = bg.get_width()
-height = bg.get_height()
+lvl = 8
+base_dir = os.path.dirname(__file__)
+background_path = os.path.join(base_dir, f"lvl{lvl}.jpg")
+try:
+    bg = pygame.image.load(background_path)
+except FileNotFoundError:
+    bg = None
+
+if bg is None:
+    width, height = 700, 468
+else:
+    width = bg.get_width()
+    height = bg.get_height()
+
 window = pygame.display.set_mode((width, height))
 clock = pygame.time.Clock()
 
-tile_size_x, tile_size_y = 10, 10
+tiles = [[" " for _ in range(width // tile_size_x)] for _ in range(height // tile_size_y)]
 
-tiles = [[" " for _ in range(width//tile_size_x)]
-         for _ in range(height//tile_size_y)]
+
+def draw_diagonal_tile(x, y, orientation):
+    points = {
+        'A': [(0, 0), (0, tile_size_y), (tile_size_x, tile_size_y)],
+        'B': [(0, tile_size_y), (tile_size_x, 0), (tile_size_x, tile_size_y)],
+        'C': [(0, 0), (tile_size_x, 0), (0, tile_size_y)],
+        'E': [(0, 0), (tile_size_x, 0), (tile_size_x, tile_size_y)],
+    }.get(orientation, [(0, 0), (tile_size_x, 0), (0, tile_size_y)])
+    scaled = [(x + px, y + py) for px, py in points]
+    pygame.draw.polygon(window, (200, 200, 200), scaled)
 
 
 def render_tiles():
@@ -27,71 +48,111 @@ def render_tiles():
             y = row_idx * tile_size_y
 
             if cell == 'X':
-                pygame.draw.rect(window, (255, 255, 255), pygame.Rect(
-                    x, y, tile_size_x, tile_size_y), 0)
+                pygame.draw.rect(window, (255, 255, 255), pygame.Rect(x, y, tile_size_x, tile_size_y), 0)
+            elif cell in ('A', 'B', 'C', 'E'):
+                draw_diagonal_tile(x, y, cell)
             elif cell == 'P':
-                pygame.draw.rect(window, (255, 0, 0), pygame.Rect(
-                    x, y, tile_size_x, tile_size_y), 0)
+                pygame.draw.rect(window, (255, 0, 0), pygame.Rect(x, y, tile_size_x, tile_size_y), 0)
             elif cell == 'T':
-                pygame.draw.rect(window, (0, 255, 0), pygame.Rect(
-                    x, y, tile_size_x, tile_size_y), 0)
+                pygame.draw.rect(window, (0, 255, 0), pygame.Rect(x, y, tile_size_x, tile_size_y), 0)
             elif cell == 'D':
-                pygame.draw.rect(window, (0, 0, 255), pygame.Rect(
-                    x, y, tile_size_x, tile_size_y), 0)
+                pygame.draw.rect(window, (0, 0, 255), pygame.Rect(x, y, tile_size_x, tile_size_y), 0)
             else:
-                pygame.draw.rect(window, (0, 0, 0), pygame.Rect(
-                    x, y, tile_size_x, tile_size_y), 1)
+                pygame.draw.rect(window, (0, 0, 0), pygame.Rect(x, y, tile_size_x, tile_size_y), 1)
+
+    for saw in saws:
+        cx = saw['x'] * tile_size_x + tile_size_x / 2
+        cy = saw['y'] * tile_size_y + tile_size_y / 2
+        radius = saw['size'] * tile_size_x / 2
+        pygame.draw.circle(window, (255, 0, 0), (int(cx), int(cy)), int(radius), 2)
+        pygame.draw.circle(window, (255, 100, 100), (int(cx), int(cy)), max(2, int(radius * 0.35)), 0)
 
 
-# Main Loop
-while True:
-    window.blit(bg, (0, 0))
-
+def set_tile_at_mouse():
     pos = pygame.mouse.get_pos()
-    pressed1 = pygame.mouse.get_pressed()[0]
+    pos_x = pos[0] // tile_size_x
+    pos_y = pos[1] // tile_size_y
+    if 0 <= pos_x < len(tiles[0]) and 0 <= pos_y < len(tiles):
+        tiles[pos_y][pos_x] = current_tool
+
+
+def erase_tile_at_mouse():
+    pos = pygame.mouse.get_pos()
+    pos_x = pos[0] // tile_size_x
+    pos_y = pos[1] // tile_size_y
+    tiles[pos_y][pos_x] = ' '
+    saws[:] = [s for s in saws if not (s['x'] == pos_x and s['y'] == pos_y)]
+
+
+def export_level():
+    tiles_out = [''.join(row).rstrip() for row in tiles]
+    while tiles_out and tiles_out[-1] == '':
+        tiles_out.pop()
+    return {'tiles': tiles_out, 'objects': saws}
+
+
+while True:
+    if bg is not None:
+        window.blit(bg, (0, 0))
+    else:
+        window.fill((30, 30, 30))
 
     render_tiles()
-
     keys = pygame.key.get_pressed()
 
+    if keys[pygame.K_a]:
+        current_tool = 'A'
+    if keys[pygame.K_b]:
+        current_tool = 'B'
+    if keys[pygame.K_c]:
+        current_tool = 'C'
+    if keys[pygame.K_e]:
+        current_tool = 'E'
+    if keys[pygame.K_s]:
+        current_tool = 'saw'
     if keys[pygame.K_SPACE]:
-        pos = pygame.mouse.get_pos()
-        pos_x = pos[0]//tile_size_x
-        pos_y = pos[1]//tile_size_y
-
-        tiles[pos_y][pos_x] = "X"
-    if keys[pygame.K_PERIOD]:
-        pos = pygame.mouse.get_pos()
-        pos_x = pos[0]//tile_size_x
-        pos_y = pos[1]//tile_size_y
-
-        tiles[pos_y][pos_x] = "P"
+        current_tool = 'X'
+    if keys[pygame.K_p]:
+        current_tool = 'P'
     if keys[pygame.K_t]:
-        pos = pygame.mouse.get_pos()
-        pos_x = pos[0]//tile_size_x
-        pos_y = pos[1]//tile_size_y
-
-        tiles[pos_y][pos_x] = "T"
+        current_tool = 'T'
     if keys[pygame.K_d]:
-        pos = pygame.mouse.get_pos()
-        pos_x = pos[0]//tile_size_x
-        pos_y = pos[1]//tile_size_y
-
-        tiles[pos_y][pos_x] = "D"
+        current_tool = 'D'
     if keys[pygame.K_r]:
-        pos = pygame.mouse.get_pos()
-        pos_x = pos[0]//tile_size_x
-        pos_y = pos[1]//tile_size_y
+        current_tool = 'erase'
+    if keys[pygame.K_1]:
+        selected_saw_size = 1
+    if keys[pygame.K_2]:
+        selected_saw_size = 2
+    if keys[pygame.K_3]:
+        selected_saw_size = 3
+    if keys[pygame.K_4]:
+        selected_saw_size = 4
 
-        tiles[pos_y][pos_x] = " "
+    pressed = pygame.mouse.get_pressed()
+    if pressed[0]:
+        pos = pygame.mouse.get_pos()
+        pos_x = pos[0] // tile_size_x
+        pos_y = pos[1] // tile_size_y
+        if current_tool == 'erase':
+            erase_tile_at_mouse()
+        elif current_tool == 'saw':
+            exists = any(s['x'] == pos_x and s['y'] == pos_y for s in saws)
+            if not exists:
+                saws.append({'type': 'saw', 'x': pos_x, 'y': pos_y, 'size': selected_saw_size})
+        else:
+            set_tile_at_mouse()
 
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
-            for row in range(len(tiles)):
-                tiles[row] = "".join(tiles[row])
-            print(tiles)
+            print(export_level())
             pygame.quit()
             exit()
+        if event.type == pygame.MOUSEWHEEL:
+            if event.y > 0:
+                selected_saw_size = min(4, selected_saw_size + 1)
+            else:
+                selected_saw_size = max(1, selected_saw_size - 1)
 
     pygame.display.update()
     clock.tick(60)

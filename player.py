@@ -261,17 +261,39 @@ class PlayerCollection:
         return num_alive
 
     def bfs(self, grid, start):
+        if isinstance(grid, dict):
+            grid_rows = grid.get('tiles', [])
+            blocked_cells = set()
+            for obj in grid.get('objects', []):
+                if obj.get('type') == 'saw':
+                    blocked_cells.add((int(obj.get('x', 0)), int(obj.get('y', 0))))
+        else:
+            grid_rows = grid
+            blocked_cells = set()
+
+        if not grid_rows:
+            return 0
+
         queue = collections.deque([[start]])
-        seen = set([start])
+        seen = {start}
         while queue:
             path = queue.popleft()
             x, y = path[-1]
-            if grid[y][x] == "T":
+            if y >= 0 and y < len(grid_rows) and x >= 0 and x < len(grid_rows[y]) and grid_rows[y][x] == "T":
                 return len(path)
             for x2, y2 in ((x+1, y), (x-1, y), (x, y+1), (x, y-1)):
-                if 0 <= x2 < screen_width//10 and 0 <= y2 < screen_height//10 and grid[y2][x2] != "D" and grid[y2][x2] != "X" and (x2, y2) not in seen:
-                    queue.append(path + [(x2, y2)])
-                    seen.add((x2, y2))
+                if 0 <= x2 < screen_width // 10 and 0 <= y2 < screen_height // 10:
+                    if (x2, y2) in blocked_cells:
+                        continue
+                    if y2 >= len(grid_rows) or x2 >= len(grid_rows[y2]):
+                        continue
+                    cell = grid_rows[y2][x2]
+                    if cell in ('D', 'X', 'A', 'B', 'C', 'E'):
+                        continue
+                    if (x2, y2) not in seen:
+                        queue.append(path + [(x2, y2)])
+                        seen.add((x2, y2))
+        return 0
 
     def evolve_population(self, level_map):
 
@@ -280,7 +302,10 @@ class PlayerCollection:
             if player.sprite.is_alive:
                 dist = self.bfs(
                     level_map, (int(player.sprite.rect.x/10), int(player.sprite.rect.y/10)))
-                player.sprite.fitness = max(player.sprite.fitness, 1/dist)
+                if dist > 0:
+                    player.sprite.fitness = max(player.sprite.fitness, 1 / dist)
+                else:
+                    player.sprite.fitness = max(player.sprite.fitness, 0)
             total_fitness += player.sprite.fitness
 
         self.players.sort(key=lambda x: x.sprite.fitness, reverse=True)
