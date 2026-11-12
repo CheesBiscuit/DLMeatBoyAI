@@ -5,7 +5,7 @@ import sys
 from settings import *
 from level import Level
 
-os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
+# os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 for i in range(1, 9):
     os.makedirs(f'./output/level_{i}', exist_ok=True)
 

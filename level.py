@@ -46,13 +46,13 @@ class Level:
                     tile = DiagonalTile((x, y), tile_size_x, tile_size_y, cell)
                     self.diagonal_tiles.add(tile)
                 if cell == 'T':
-                    ckpt = Ckpt((x, y), 20, 20, 'green')
+                    ckpt = Ckpt((x, y), tile_size_x, tile_size_y, 'green')
                     self.ckpts.add(ckpt)
                 if cell == 'P':
                     self.player_collection = PlayerCollection(
                         (x, y), self.display_surface)
                 if cell == 'D':
-                    hazard = Tile((x, y), 20, 20, 'blue')
+                    hazard = Tile((x, y), tile_size_x, tile_size_y, 'blue')
                     self.hazards.add(hazard)
 
         for obj in self.objects:

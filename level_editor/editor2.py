@@ -1,18 +1,28 @@
 import os
+import sys
 from sys import exit
 import pygame
 import math
 
-pygame.init()
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
 
+from level_data import lvls, save_level
+
+pygame.init()
+#X — a solid wall/platform. In the editor it’s white; in the game it’s a default gray solid tile.
+#P — the player’s starting position. The red square is only a marker; it creates the player rather than a solid tile.
+#T — the checkpoint/goal. Touching it triggers a win and awards points.
+#D — a deadly hazard. Touching it kills the player
 tile_size_x, tile_size_y = 10, 10
 current_tool = 'X'
 selected_saw_size = 1
 saws = []
 
-lvl = 8
+lvl = 2
 base_dir = os.path.dirname(__file__)
-background_path = os.path.join(base_dir, f"lvl{lvl}.jpg")
+background_path = os.path.join(base_dir, f"lvl{lvl}.jpeg")
 try:
     bg = pygame.image.load(background_path)
 except FileNotFoundError:
@@ -91,6 +101,22 @@ def export_level():
     return {'tiles': tiles_out, 'objects': saws}
 
 
+def load_existing_level():
+    level_data = lvls[lvl - 1]
+    if isinstance(level_data, dict):
+        layout = level_data.get('tiles', [])
+        objects = level_data.get('objects', [])
+    else:
+        layout = level_data
+        objects = []
+
+    for row_idx in range(len(tiles)):
+        source_row = layout[row_idx] if row_idx < len(layout) else ''
+        tiles[row_idx] = list(source_row[:len(tiles[row_idx])].ljust(len(tiles[row_idx])))
+
+    saws[:] = [dict(obj) for obj in objects]
+
+
 while True:
     if bg is not None:
         window.blit(bg, (0, 0))
@@ -153,6 +179,12 @@ while True:
                 selected_saw_size = min(4, selected_saw_size + 1)
             else:
                 selected_saw_size = max(1, selected_saw_size - 1)
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_l:
+                load_existing_level()
+            elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                save_level(lvl, export_level())
+                print(f"Saved level {lvl} to level_data.py")
 
     pygame.display.update()
     clock.tick(60)
