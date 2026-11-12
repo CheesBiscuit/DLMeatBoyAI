@@ -1,3 +1,4 @@
+import os
 from os import walk
 import pygame
 
@@ -7,8 +8,10 @@ def import_folder(path, size=1):
 
     for _, __, img_files in walk(path):
         for image in img_files:
-            full_path = path + '/' + image
-            image_surf = pygame.image.load(full_path).convert_alpha()
+            full_path = os.path.join(path, image)
+            image_surf = pygame.image.load(full_path)
+            if pygame.display.get_init() and pygame.display.get_surface() is not None:
+                image_surf = image_surf.convert_alpha()
             image_surf = pygame.transform.scale(
                 image_surf, (int(image_surf.get_width() * size), int(image_surf.get_height() * size)))
             surface_list.append(image_surf)

@@ -1,3 +1,4 @@
+import os
 import numpy as np
 import random
 import pygame
@@ -10,12 +11,15 @@ from nnet import NNet
 
 
 class Player(pygame.sprite.Sprite):
-    def __init__(self, pos):
+    def __init__(self, pos, use_brain=True, asset_scale=None, player_jump_speed=None):
         super().__init__()
+        self.asset_scale = scale_factor if asset_scale is None else asset_scale
+        self.player_jump_speed = jump_speed if player_jump_speed is None else player_jump_speed
         self.import_character_assets()
         self.frame_index = 0
         self.animation_speed = 0.15
         self.image = self.animations['idle'][self.frame_index]
+        self.start_pos = pos
         self.rect = self.image.get_rect(topleft=pos)
         self.is_alive = True
         Player.start_pos = pos
@@ -24,7 +28,7 @@ class Player(pygame.sprite.Sprite):
         self.direction = pygame.math.Vector2(0, 0)
         self.speed = 8
         self.gravity = 0.6
-        self.jump_speed = jump_speed
+        self.jump_speed = self.player_jump_speed
         self.air_speed = 0.2
         self.wall_jump_left = False
         self.wall_jump_right = False
@@ -41,21 +45,21 @@ class Player(pygame.sprite.Sprite):
         self.completed = False
 
         # neural net
-        self.nnet = NNet(N_INPUT, N_HIDDEN, N_OUTPUT)
+        self.nnet = NNet(N_INPUT, N_HIDDEN, N_OUTPUT) if use_brain else None
         self.fitness = 0
         self.start_time = time.time()
 
     def reset(self):
         self.frame_index = 0
         self.image = self.animations['idle'][self.frame_index]
-        self.rect = self.image.get_rect(topleft=Player.start_pos)
+        self.rect = self.image.get_rect(topleft=self.start_pos)
         self.is_alive = True
 
         # player movement
         self.direction = pygame.math.Vector2(0, 0)
         self.speed = 8
         self.gravity = 0.6
-        self.jump_speed = jump_speed
+        self.jump_speed = self.player_jump_speed
         self.air_speed = 0.2
         self.wall_jump_left = False
         self.wall_jump_right = False
@@ -76,13 +80,14 @@ class Player(pygame.sprite.Sprite):
         self.start_time = time.time()
 
     def import_character_assets(self):
-        character_path = './graphics/character/'
+        character_path = os.path.join(
+            os.path.dirname(__file__), 'graphics', 'character')
         self.animations = {'idle': [], 'run': [],
                            'jump': [], 'fall': [], 'wall': []}
 
         for animation in self.animations.keys():
-            full_path = character_path + animation
-            self.animations[animation] = import_folder(full_path, scale_factor)
+            full_path = os.path.join(character_path, animation)
+            self.animations[animation] = import_folder(full_path, self.asset_scale)
 
     def animate(self):
         animation = self.animations[self.status]
@@ -221,6 +226,28 @@ class Player(pygame.sprite.Sprite):
                 self.get_nn_input(frame)
         else:
             self.get_input()
+        self.get_status()
+        self.animate()
+
+    def update_action(self, action, jump_pressed=False):
+        if action not in range(6):
+            raise ValueError(f"Unknown player action: {action}")
+
+        self.wall_jump_right = False
+        self.wall_jump_left = False
+        if self.block_wall_jump > 0:
+            self.block_wall_jump -= 1
+
+        if action in (1, 4):
+            self.click_left()
+        elif action in (2, 5):
+            self.click_right()
+        elif self.on_ground:
+            self.direction.x = 0
+
+        if jump_pressed and (self.on_ground or self.on_left or self.on_right):
+            self.click_jump()
+
         self.get_status()
         self.animate()
 

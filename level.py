@@ -4,13 +4,19 @@ import time
 
 from tiles import Tile, Ckpt, DiagonalTile, Saw
 from settings import level_bg, tile_size_x, tile_size_y, screen_width, screen_height, render_blocks
-from player import PlayerCollection
+from player import Player, PlayerCollection
 
 
 class Level:
-    def __init__(self, level_data, surface):
+    def __init__(self, level_data, surface, single_player=False, background=None,
+                 player_scale=None, player_jump_speed=None):
         # level setup
         self.display_surface = surface
+        self.background = level_bg if background is None else background
+        self.single_player = single_player
+        self.player_scale = player_scale
+        self.player_jump_speed = player_jump_speed
+        self.player = None
         self.level_definition = level_data
         self.map = level_data
         self.objects = []
@@ -33,6 +39,8 @@ class Level:
         self.diagonal_tiles = pygame.sprite.Group()
         self.hazards = pygame.sprite.Group()
         self.ckpts = pygame.sprite.GroupSingle()
+        self.checkpoints = pygame.sprite.Group()
+        self.player = None
 
         for row_index, row in enumerate(layout):
             for col_index, cell in enumerate(row):
@@ -49,13 +57,29 @@ class Level:
                     ckpt = Ckpt((x, y), tile_size_x, tile_size_y, 'green')
                     self.ckpts.add(ckpt)
                 if cell == 'P':
-                    self.player_collection = PlayerCollection(
-                        (x, y), self.display_surface)
+                    if self.single_player:
+                        self.player = Player(
+                            (x, y),
+                            use_brain=False,
+                            asset_scale=self.player_scale,
+                            player_jump_speed=self.player_jump_speed,
+                        )
+                    else:
+                        self.player_collection = PlayerCollection(
+                            (x, y), self.display_surface)
                 if cell == 'D':
                     hazard = Tile((x, y), tile_size_x, tile_size_y, 'blue')
                     self.hazards.add(hazard)
 
         for obj in self.objects:
+            if obj.get('type') == 'checkpoint':
+                x = obj.get('x', 0) * tile_size_x
+                y = obj.get('y', 0) * tile_size_y
+                checkpoint = Ckpt(
+                    (x, y), tile_size_x, tile_size_y, 'yellow', points=100
+                )
+                self.checkpoints.add(checkpoint)
+                continue
             if obj.get('type') != 'saw':
                 continue
             x = obj.get('x', 0) * tile_size_x + tile_size_x / 2
@@ -79,9 +103,12 @@ class Level:
             return False
         return sprite.rect.colliderect(rect)
 
+    @staticmethod
+    def _unwrap_player(player):
+        return player.sprite if hasattr(player, 'sprite') else player
+
     def _resolve_diagonal_support(self, player):
-        if hasattr(player, 'sprite'):
-            player = player.sprite
+        player = self._unwrap_player(player)
         if player.direction.y >= 0:
             for sprite in self.diagonal_tiles.sprites():
                 if not (sprite.rect.left <= player.rect.right and sprite.rect.right >= player.rect.left):
@@ -98,7 +125,7 @@ class Level:
                         return
 
     def horizontal_movement_collision(self, player):
-        player = player.sprite
+        player = self._unwrap_player(player)
         player.rect.x += player.direction.x * player.speed
 
         for sprite in list(self.tiles.sprites()) + list(self.diagonal_tiles.sprites()):
@@ -120,7 +147,7 @@ class Level:
             player.on_right = False
 
     def vertical_movement_collision(self, player):
-        player = player.sprite
+        player = self._unwrap_player(player)
         player.apply_gravity()
         player.on_ground = False
         player.on_ceiling = False
@@ -143,31 +170,50 @@ class Level:
         if player.on_ceiling and player.direction.y > 0.1:
             player.on_ceiling = False
 
-    def check_ckpt_dist(self, player):
-        player = player.sprite
+    def check_ckpt_dist(self, player, announce=True):
+        player = self._unwrap_player(player)
 
         for ckpt in self.ckpts.sprites():
             if ckpt.rect.colliderect(player.rect):
                 player.is_alive = False
+                player.completed = True
                 player.assign_fitness(ckpt.points)
-                print("WON")
+                if announce:
+                    print("WON")
+                return True
+        return False
 
     def is_dead(self, player):
-        player = player.sprite
+        player = self._unwrap_player(player)
         if player.rect.x <= 0 or player.rect.x >= screen_width or player.rect.y <= 0 or player.rect.y >= screen_height:
             player.is_alive = False
             player.assign_fitness(0)
+            return 'out_of_bounds'
         for hazard in self.hazards.sprites():
             if hasattr(hazard, 'collides_with_rect') and hazard.collides_with_rect(player.rect):
                 player.is_alive = False
                 player.assign_fitness(0)
+                return 'hazard'
             elif hazard.rect.colliderect(player.rect):
                 player.is_alive = False
                 player.assign_fitness(0)
+                return 'hazard'
+        return None
+
+    def step_single(self, action, jump_pressed=False):
+        if not self.single_player or self.player is None:
+            raise RuntimeError("This level was not initialized for a single player")
+
+        self.player.update_action(action, jump_pressed)
+        self.horizontal_movement_collision(self.player)
+        self.vertical_movement_collision(self.player)
+        success = self.check_ckpt_dist(self.player, announce=False)
+        death_reason = self.is_dead(self.player)
+        return success, death_reason
 
     def run(self):
         # background
-        self.display_surface.blit(level_bg, (0, 0))
+        self.display_surface.blit(self.background, (0, 0))
 
         # level tiles
         if render_blocks:
