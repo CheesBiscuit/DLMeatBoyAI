@@ -6,7 +6,11 @@ Code for [this video](https://youtu.be/5BmET_okYVk) on teaching an AI how to pla
 
 ## Run modes
 
-Install the project dependencies from the repository root:
+Each runnable entry point checks that its required libraries can be imported.
+If a library is missing or fails to load, the dependency manager installs its
+declared requirement with pip into the Python environment running the command.
+This may require network access. To install everything up front, run from the
+repository root:
 
 ```powershell
 py -3 -m pip install -r requirements.txt

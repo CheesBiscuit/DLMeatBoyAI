@@ -1,7 +1,13 @@
 import os
-import pygame
 import time
 import sys
+
+from dependency_manager import ensure_dependencies
+
+ensure_dependencies('numpy', 'pygame', 'scipy')
+
+import pygame
+
 from settings import *
 from level import Level
 

@@ -1,5 +1,9 @@
 import argparse
 
+from dependency_manager import ensure_dependencies
+
+ensure_dependencies('gymnasium', 'numpy', 'pygame')
+
 import pygame
 
 from dqn_config import DQNConfig

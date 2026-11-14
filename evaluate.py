@@ -4,6 +4,10 @@ import time
 from dataclasses import fields, replace
 from pathlib import Path
 
+from dependency_manager import ensure_dependencies
+
+ensure_dependencies('gymnasium', 'numpy', 'pygame', 'torch')
+
 import torch
 
 from dqn_agent import DQNAgent
