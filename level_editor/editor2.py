@@ -1,6 +1,15 @@
 import os
 import sys
 from sys import exit
+
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from dependency_manager import ensure_dependencies
+
+ensure_dependencies('pygame')
+
 import pygame
 import math
 

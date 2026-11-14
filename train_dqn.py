@@ -4,6 +4,10 @@ import statistics
 from dataclasses import replace
 from pathlib import Path
 
+from dependency_manager import ensure_dependencies
+
+ensure_dependencies('gymnasium', 'matplotlib', 'numpy', 'pygame', 'torch')
+
 import numpy as np
 
 from dqn_agent import DQNAgent
