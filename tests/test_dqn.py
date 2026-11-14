@@ -11,12 +11,34 @@ import pygame
 from dqn_agent import DQNAgent, ReplayBuffer
 from dqn_config import DQNConfig
 from level import Level
+from level_data import lvls
 from settings import level_map, screen_height, screen_width
 from smb_env import SMBEnv
 from tiles import Ckpt
 
 
 class DQNEnvironmentTests(unittest.TestCase):
+    def test_y_tile_is_a_yellow_dqn_checkpoint(self):
+        level_count = len(lvls)
+        lvls.append({'tiles': ['        ', '  P y T']})
+        env = SMBEnv(level=level_count + 1, max_episode_steps=5)
+        try:
+            env.reset()
+            self.assertEqual(len(env.level.checkpoints), 1)
+            checkpoint = env.level.checkpoints.sprites()[0]
+            self.assertEqual(checkpoint.rect.topleft, (40, 10))
+            self.assertEqual(checkpoint.image.get_at((0, 0))[:3], (255, 255, 0))
+            self.assertEqual(env._next_target()[0], 'checkpoint')
+
+            env.player.rect.topleft = checkpoint.rect.topleft
+            _, _, terminated, _, info = env.step(0)
+            self.assertFalse(terminated)
+            self.assertEqual(info['checkpoints_reached'], 1)
+            self.assertEqual(info['target_type'], 'goal')
+        finally:
+            env.close()
+            lvls.pop()
+
     def test_reset_and_all_actions_return_valid_observations(self):
         env = SMBEnv(level=2, max_episode_steps=50)
         try:
@@ -85,8 +107,12 @@ class DQNEnvironmentTests(unittest.TestCase):
             self.assertTrue(terminated)
             self.assertFalse(truncated)
             self.assertTrue(info['success'])
+            self.assertTrue(info['final_goal_reached'])
             self.assertIsNone(info['death_reason'])
-            self.assertGreaterEqual(reward, 999.0)
+            self.assertEqual(info['final_completion_reward_accumulated'], 1_000.0)
+            self.assertGreater(reward, 0)
+            with self.assertRaises(RuntimeError):
+                env.step(0)
         finally:
             env.close()
 
@@ -112,10 +138,109 @@ class DQNEnvironmentTests(unittest.TestCase):
             )
             _, first_reward, _, _, first_info = env.step(0)
             _, second_reward, _, _, second_info = env.step(0)
-            self.assertGreater(first_reward, 90)
+            self.assertGreater(first_reward, 190)
             self.assertLess(second_reward, 1)
             self.assertEqual(first_info['checkpoints_reached'], 1)
             self.assertEqual(second_info['checkpoints_reached'], 1)
+            self.assertEqual(
+                second_info['checkpoint_rewards_accumulated'], 200.0
+            )
+        finally:
+            env.close()
+
+    def test_distance_reward_tracks_target_progress_and_retreat(self):
+        env = SMBEnv(level=2, max_episode_steps=5)
+        try:
+            env.reset()
+            start_x, start_y = env.player.rect.center
+            env.level.checkpoints.add(
+                Ckpt((start_x + 300, start_y), 10, 10, 'yellow')
+            )
+
+            def move_to(x):
+                def step_single(action, jump_pressed=False):
+                    env.player.rect.center = (x, start_y)
+                    return False, None
+                return step_single
+
+            env.level.step_single = move_to(start_x + 50)
+            _, _, _, _, toward_info = env.step(0)
+            self.assertGreater(toward_info['distance_rewards_accumulated'], 0)
+            self.assertGreater(
+                toward_info['distance_travelled_towards_checkpoints'], 0
+            )
+
+            env.level.step_single = move_to(start_x)
+            _, _, _, _, away_info = env.step(0)
+            self.assertLess(
+                away_info['distance_rewards_accumulated'],
+                toward_info['distance_rewards_accumulated'],
+            )
+        finally:
+            env.close()
+
+    def test_checkpoint_progression_switches_target_and_stays_once_per_attempt(self):
+        env = SMBEnv(level=2, max_episode_steps=10)
+        try:
+            env.reset()
+            start_x, start_y = env.player.rect.topleft
+            first = Ckpt((start_x, start_y), 10, 10, 'yellow')
+            second = Ckpt((start_x + 250, start_y), 10, 10, 'yellow')
+            env.level.checkpoints.add(first, second)
+
+            def stay_in_place(action, jump_pressed=False):
+                return False, None
+
+            env.level.step_single = stay_in_place
+            _, _, _, _, first_info = env.step(0)
+            self.assertEqual(first_info['checkpoints_reached'], 1)
+            self.assertEqual(first_info['target_type'], 'checkpoint')
+            self.assertEqual(first_info['next_checkpoint_index'], 1)
+            self.assertEqual(first_info['checkpoint_rewards_accumulated'], 200.0)
+
+            _, _, _, _, repeated_info = env.step(0)
+            self.assertEqual(repeated_info['checkpoints_reached'], 1)
+            self.assertEqual(repeated_info['checkpoint_rewards_accumulated'], 200.0)
+
+            def reach_second(action, jump_pressed=False):
+                env.player.rect.center = second.rect.center
+                return False, None
+
+            env.level.step_single = reach_second
+            _, _, _, _, second_info = env.step(0)
+            self.assertEqual(second_info['checkpoints_reached'], 2)
+            self.assertEqual(second_info['target_type'], 'goal')
+            self.assertIsNone(second_info['next_checkpoint_index'])
+        finally:
+            env.close()
+
+    def test_no_intermediate_checkpoints_targets_goal_and_death_has_no_positive_shaping(self):
+        env = SMBEnv(level=2, max_episode_steps=5, config=DQNConfig())
+        try:
+            _, reset_info = env.reset()
+            self.assertEqual(reset_info['target_type'], 'goal')
+            self.assertIsNone(reset_info['next_checkpoint_index'])
+            self.assertEqual(
+                reset_info['distance_remaining_to_target'],
+                reset_info['final_distance_to_goal'],
+            )
+
+            def die(action, jump_pressed=False):
+                env.player.rect.center = (10, 10)
+                return False, 'hazard'
+
+            env.level.step_single = die
+            _, reward, terminated, _, info = env.step(0)
+            self.assertTrue(terminated)
+            self.assertLess(reward, -30.0)
+            self.assertEqual(info['deaths'], 1)
+            self.assertEqual(info['death_penalties_accumulated'], -30.0)
+            self.assertLess(info['distance_rewards_accumulated'], 0)
+
+            _, reset_info = env.reset()
+            self.assertEqual(reset_info['deaths'], 0)
+            self.assertEqual(reset_info['distance_rewards_accumulated'], 0.0)
+            self.assertEqual(reset_info['checkpoints_reached'], 0)
         finally:
             env.close()
 

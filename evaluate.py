@@ -44,9 +44,7 @@ def main():
         level=args.level,
         render_mode='human',
         max_episode_steps=args.max_episode_steps,
-        reward_scale=config.reward_scale,
-        distance_reward_scale=config.distance_reward_scale,
-        checkpoint_reward=config.checkpoint_reward,
+        config=config,
     )
     agent = DQNAgent(
         observation_size=env.observation_space.shape[0],

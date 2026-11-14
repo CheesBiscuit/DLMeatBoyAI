@@ -2,6 +2,7 @@ import argparse
 import csv
 import statistics
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from dependency_manager import ensure_dependencies
@@ -20,28 +21,68 @@ CSV_FIELDS = (
     'episode_reward',
     'episode_length',
     'success',
+    'checkpoints_reached',
+    'deaths',
+    'final_goal_reached',
+    'environment_steps',
+    'distance_travelled_towards_checkpoints',
+    'distance_remaining_to_target',
+    'checkpoint_rewards_accumulated',
+    'distance_rewards_accumulated',
+    'death_penalties_accumulated',
+    'final_completion_reward_accumulated',
     'epsilon',
     'average_loss',
     'minimum_distance_to_goal',
 )
+
+INTEGER_FIELDS = {
+    'episode',
+    'episode_length',
+    'success',
+    'checkpoints_reached',
+    'deaths',
+    'final_goal_reached',
+    'environment_steps',
+}
+STATISTIC_DEFAULTS = {
+    'episode': 0,
+    'episode_reward': 0.0,
+    'episode_length': 0,
+    'success': 0,
+    'checkpoints_reached': 0,
+    'deaths': 0,
+    'final_goal_reached': 0,
+    'environment_steps': 0,
+    'distance_travelled_towards_checkpoints': 0.0,
+    'distance_remaining_to_target': 0.0,
+    'checkpoint_rewards_accumulated': 0.0,
+    'distance_rewards_accumulated': 0.0,
+    'death_penalties_accumulated': 0.0,
+    'final_completion_reward_accumulated': 0.0,
+    'epsilon': 0.0,
+    'average_loss': 0.0,
+    'minimum_distance_to_goal': 0.0,
+}
+
+
+def normalize_statistics_row(row):
+    normalized = {}
+    for field in CSV_FIELDS:
+        value = row.get(field, STATISTIC_DEFAULTS[field])
+        if value is None or value == '':
+            value = STATISTIC_DEFAULTS[field]
+        normalized[field] = (
+            int(float(value)) if field in INTEGER_FIELDS else float(value)
+        )
+    return normalized
 
 
 def read_statistics(path):
     if not path.exists():
         return []
     with path.open(newline='', encoding='utf-8') as file:
-        return [
-            {
-                'episode': int(row['episode']),
-                'episode_reward': float(row['episode_reward']),
-                'episode_length': int(row['episode_length']),
-                'success': int(row['success']),
-                'epsilon': float(row['epsilon']),
-                'average_loss': float(row['average_loss']),
-                'minimum_distance_to_goal': float(row['minimum_distance_to_goal']),
-            }
-            for row in csv.DictReader(file)
-        ]
+        return [normalize_statistics_row(row) for row in csv.DictReader(file)]
 
 
 def write_episode(path, episode_stats, append=True):
@@ -51,7 +92,7 @@ def write_episode(path, episode_stats, append=True):
         writer = csv.DictWriter(file, fieldnames=CSV_FIELDS)
         if not append or file.tell() == 0:
             writer.writeheader()
-        writer.writerow(episode_stats)
+        writer.writerow(normalize_statistics_row(episode_stats))
         file.flush()
 
 
@@ -60,7 +101,9 @@ def write_statistics(path, statistics_rows):
     with path.open('w', newline='', encoding='utf-8') as file:
         writer = csv.DictWriter(file, fieldnames=CSV_FIELDS)
         writer.writeheader()
-        writer.writerows(statistics_rows)
+        writer.writerows(
+            normalize_statistics_row(row) for row in statistics_rows
+        )
 
 
 def save_training_plot(statistics_rows, path):
@@ -72,27 +115,40 @@ def save_training_plot(statistics_rows, path):
     if not statistics_rows:
         return
 
+    statistics_rows = [normalize_statistics_row(row) for row in statistics_rows]
     episodes = np.array([row['episode'] for row in statistics_rows])
     rewards = np.array([row['episode_reward'] for row in statistics_rows], dtype=float)
     successes = np.array([row['success'] for row in statistics_rows], dtype=float)
+    checkpoints = np.array(
+        [row['checkpoints_reached'] for row in statistics_rows], dtype=float
+    )
+    deaths = np.array([row['deaths'] for row in statistics_rows], dtype=float)
     epsilons = np.array([row['epsilon'] for row in statistics_rows], dtype=float)
     losses = np.array([row['average_loss'] for row in statistics_rows], dtype=float)
     window = min(100, len(rewards))
     moving_rewards = np.convolve(rewards, np.ones(window) / window, mode='valid')
     moving_episodes = episodes[window - 1:]
     moving_success = np.convolve(successes, np.ones(window) / window, mode='valid') * 100
+    moving_checkpoints = np.convolve(
+        checkpoints, np.ones(window) / window, mode='valid'
+    )
+    moving_deaths = np.convolve(deaths, np.ones(window) / window, mode='valid')
 
-    figure, axes = plt.subplots(5, 1, figsize=(11, 16), constrained_layout=True)
+    figure, axes = plt.subplots(7, 1, figsize=(11, 20), constrained_layout=True)
     axes[0].plot(episodes, rewards, alpha=0.35)
     axes[0].set_title('Reward per episode')
     axes[1].plot(moving_episodes, moving_rewards)
     axes[1].set_title(f'Moving average reward ({window}-episode window)')
     axes[2].plot(moving_episodes, moving_success)
     axes[2].set_title(f'Success rate ({window}-episode window, %)')
-    axes[3].plot(episodes, epsilons)
-    axes[3].set_title('Epsilon')
-    axes[4].plot(episodes, losses)
-    axes[4].set_title('Average training loss')
+    axes[3].plot(moving_episodes, moving_checkpoints)
+    axes[3].set_title(f'Average checkpoints reached ({window}-episode window)')
+    axes[4].plot(moving_episodes, moving_deaths)
+    axes[4].set_title(f'Average deaths ({window}-episode window)')
+    axes[5].plot(episodes, epsilons)
+    axes[5].set_title('Epsilon')
+    axes[6].plot(episodes, losses)
+    axes[6].set_title('Average training loss')
     for axis in axes:
         axis.set_xlabel('Episode')
         axis.grid(True, alpha=0.25)
@@ -113,6 +169,39 @@ def parse_args():
     return parser.parse_args()
 
 
+def training_output_paths(config, resume):
+    base_log_dir = Path(config.log_dir) / f'level_{config.level}'
+    base_checkpoint_dir = Path(config.checkpoint_dir) / f'level_{config.level}'
+    if resume == 'auto' or resume is None:
+        run_name = None
+        checkpoint_path = base_checkpoint_dir / 'latest.pt'
+        if resume is None and (
+            (base_log_dir / 'episodes.csv').exists() or checkpoint_path.exists()
+        ):
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            run_name = f'run_{timestamp}'
+            suffix = 1
+            while (
+                (base_log_dir / run_name).exists()
+                or (base_checkpoint_dir / run_name).exists()
+            ):
+                run_name = f'run_{timestamp}_{suffix}'
+                suffix += 1
+        if run_name is not None:
+            return (
+                base_log_dir / run_name,
+                base_checkpoint_dir / run_name / 'latest.pt',
+            )
+        return base_log_dir, checkpoint_path
+
+    checkpoint_path = Path(resume)
+    if checkpoint_path.parent.parent == base_checkpoint_dir:
+        run_log_dir = base_log_dir / checkpoint_path.parent.name
+        if run_log_dir.exists():
+            return run_log_dir, checkpoint_path
+    return base_log_dir, checkpoint_path
+
+
 def main():
     args = parse_args()
     config = replace(
@@ -122,9 +211,7 @@ def main():
         max_episode_steps=args.max_episode_steps,
         seed=args.seed,
     )
-    run_dir = Path(config.log_dir) / f'level_{config.level}'
-    checkpoint_dir = Path(config.checkpoint_dir) / f'level_{config.level}'
-    checkpoint_path = checkpoint_dir / 'latest.pt'
+    run_dir, checkpoint_path = training_output_paths(config, args.resume)
     csv_path = run_dir / 'episodes.csv'
     plot_path = run_dir / 'training_metrics.png'
 
@@ -132,9 +219,7 @@ def main():
         level=config.level,
         render_mode='human' if args.render else None,
         max_episode_steps=config.max_episode_steps,
-        reward_scale=config.reward_scale,
-        distance_reward_scale=config.distance_reward_scale,
-        checkpoint_reward=config.checkpoint_reward,
+        config=config,
     )
     agent = DQNAgent(
         observation_size=env.observation_space.shape[0],
@@ -191,6 +276,22 @@ def main():
                 'episode_reward': episode_reward,
                 'episode_length': info['episode_length'],
                 'success': int(info['success']),
+                'checkpoints_reached': info['checkpoints_reached'],
+                'deaths': info['deaths'],
+                'final_goal_reached': int(info['final_goal_reached']),
+                'environment_steps': info['environment_steps'],
+                'distance_travelled_towards_checkpoints':
+                    info['distance_travelled_towards_checkpoints'],
+                'distance_remaining_to_target':
+                    info['distance_remaining_to_target'],
+                'checkpoint_rewards_accumulated':
+                    info['checkpoint_rewards_accumulated'],
+                'distance_rewards_accumulated':
+                    info['distance_rewards_accumulated'],
+                'death_penalties_accumulated':
+                    info['death_penalties_accumulated'],
+                'final_completion_reward_accumulated':
+                    info['final_completion_reward_accumulated'],
                 'epsilon': agent.epsilon,
                 'average_loss': statistics.fmean(losses) if losses else 0.0,
                 'minimum_distance_to_goal': info['minimum_distance_to_goal'],
@@ -201,6 +302,7 @@ def main():
             print(
                 f"Episode {episode}/{config.episodes} | "
                 f"reward {episode_reward:.2f} | steps {info['episode_length']} | "
+                f"checkpoints {info['checkpoints_reached']} | deaths {info['deaths']} | "
                 f"success {info['success']} | epsilon {agent.epsilon:.3f}"
             )
 

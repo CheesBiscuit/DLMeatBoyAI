@@ -56,6 +56,11 @@ class Level:
                 if cell == 'T':
                     ckpt = Ckpt((x, y), tile_size_x, tile_size_y, 'green')
                     self.ckpts.add(ckpt)
+                elif cell == 'y':
+                    checkpoint = Ckpt(
+                        (x, y), tile_size_x, tile_size_y, 'yellow', points=100
+                    )
+                    self.checkpoints.add(checkpoint)
                 if cell == 'P':
                     if self.single_player:
                         self.player = Player(
@@ -221,6 +226,7 @@ class Level:
             self.diagonal_tiles.draw(self.display_surface)
             self.hazards.draw(self.display_surface)
             self.ckpts.draw(self.display_surface)
+            self.checkpoints.draw(self.display_surface)
 
         # player
         num_alive = self.player_collection.update()

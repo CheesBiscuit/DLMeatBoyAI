@@ -22,7 +22,8 @@ from level_data import lvls, save_level
 pygame.init()
 #X — a solid wall/platform. In the editor it’s white; in the game it’s a default gray solid tile.
 #P — the player’s starting position. The red square is only a marker; it creates the player rather than a solid tile.
-#T — the checkpoint/goal. Touching it triggers a win and awards points.
+#T — the level goal. Touching it triggers a win and awards points.
+#y — an intermediate DQN checkpoint, shown in yellow.
 #D — a deadly hazard. Touching it kills the player
 tile_size_x, tile_size_y = 10, 10
 current_tool = 'X'
@@ -74,6 +75,8 @@ def render_tiles():
                 pygame.draw.rect(window, (255, 0, 0), pygame.Rect(x, y, tile_size_x, tile_size_y), 0)
             elif cell == 'T':
                 pygame.draw.rect(window, (0, 255, 0), pygame.Rect(x, y, tile_size_x, tile_size_y), 0)
+            elif cell == 'y':
+                pygame.draw.rect(window, (255, 255, 0), pygame.Rect(x, y, tile_size_x, tile_size_y), 0)
             elif cell == 'D':
                 pygame.draw.rect(window, (0, 0, 255), pygame.Rect(x, y, tile_size_x, tile_size_y), 0)
             else:
@@ -151,6 +154,8 @@ while True:
         current_tool = 'P'
     if keys[pygame.K_t]:
         current_tool = 'T'
+    if keys[pygame.K_y]:
+        current_tool = 'y'
     if keys[pygame.K_d]:
         current_tool = 'D'
     if keys[pygame.K_r]:

@@ -1,0 +1,2 @@
+episode,episode_reward,episode_length,success,checkpoints_reached,deaths,final_goal_reached,environment_steps,distance_travelled_towards_checkpoints,distance_remaining_to_target,checkpoint_rewards_accumulated,distance_rewards_accumulated,death_penalties_accumulated,final_completion_reward_accumulated,epsilon,average_loss,minimum_distance_to_goal
+1,-51.73809789779675,2000,0,0,0,0,2000,4878.874291139614,66.48308055437865,0.0,-31.738097897796933,0.0,0.0,0.981,0.008079901337623596,29.832867780352597

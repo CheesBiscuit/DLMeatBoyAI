@@ -67,9 +67,26 @@ the agent still bootstraps across time limits. Model checkpoints include the
 optimizer and training progress for resuming.
 
 The DQN environment recognizes optional `{'type': 'checkpoint', 'x': ..., 'y': ...}`
-objects in a level's `objects` list as one-time intermediate checkpoints. The
-current built-in levels do not define intermediate checkpoints; their `T` tile
-is the completion goal.
+objects in a level's `objects` list as one-time intermediate checkpoints. Their
+list order defines the progression order. The current built-in levels do not
+define intermediate checkpoints; their `T` tile is the completion goal.
+The level editor also supports painting `y` tiles (press **Y**) as yellow
+intermediate checkpoints; they are detected by the DQN like object checkpoints.
+
+Reward values are configured in `dqn_config.py`: step penalty `-0.01`, death
+penalty `-30`, intermediate checkpoint reward `+200`, final completion reward
+`+1000`, and distance shaping scale `2.0`. Distance shaping tracks the next
+unvisited checkpoint (then the finish) using the DQN discount factor. Checkpoint
+progress is retained until the episode ends and is reset on the next episode;
+the current game terminates on death rather than respawning mid-episode.
+Training CSVs include reward components, deaths, checkpoint progress, target
+distance, and environment steps. Existing CSV columns are upgraded with
+defaults when resumed. Start a fresh run after changing rewards rather than
+resuming an older checkpoint, whose replay buffer contains transitions scored
+with the old rewards. If the standard log or checkpoint path already exists, a
+fresh run uses timestamped subdirectories so it does not overwrite that run;
+the checkpoint path is printed and can be passed to `--resume <CHECKPOINT>` to
+continue it later.
 
 Run the DQN and genetic-algorithm smoke tests with:
 

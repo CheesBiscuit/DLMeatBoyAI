@@ -7,6 +7,7 @@ import numpy as np
 import pygame
 from gymnasium import spaces
 
+from dqn_config import DQNConfig
 from level import Level
 from level_data import lvls
 from settings import screen_height, screen_width
@@ -30,9 +31,7 @@ class SMBEnv(gym.Env):
         level=2,
         render_mode=None,
         max_episode_steps=2_000,
-        reward_scale=1.0,
-        distance_reward_scale=0.5,
-        checkpoint_reward=100.0,
+        config=None,
     ):
         if render_mode not in (None, 'human'):
             raise ValueError(f"Unsupported render mode: {render_mode}")
@@ -45,9 +44,7 @@ class SMBEnv(gym.Env):
         self.level_number = level
         self.render_mode = render_mode
         self.max_episode_steps = max_episode_steps
-        self.reward_scale = reward_scale
-        self.distance_reward_scale = distance_reward_scale
-        self.checkpoint_reward = checkpoint_reward
+        self.config = config or DQNConfig()
         self.action_space = spaces.Discrete(len(ACTION_NAMES))
         self.observation_space = spaces.Box(
             low=-1.0, high=1.0, shape=(12,), dtype=np.float32
@@ -64,6 +61,13 @@ class SMBEnv(gym.Env):
         self._minimum_distance = math.inf
         self._jump_held = False
         self._visited_checkpoints = set()
+        self._deaths = 0
+        self._final_goal_reached = False
+        self._distance_travelled_towards_checkpoints = 0.0
+        self._checkpoint_rewards_accumulated = 0.0
+        self._distance_rewards_accumulated = 0.0
+        self._death_penalties_accumulated = 0.0
+        self._final_completion_reward_accumulated = 0.0
         self._last_action = 0
         self._last_info = {}
 
@@ -111,10 +115,55 @@ class SMBEnv(gym.Env):
         return self.level.ckpts.sprite.rect
 
     def _distance_to_goal(self):
+        return self._distance_to_rect(self.goal_rect)
+
+    def _distance_to_rect(self, rect):
         return math.hypot(
-            self.player.rect.centerx - self.goal_rect.centerx,
-            self.player.rect.centery - self.goal_rect.centery,
+            self.player.rect.centerx - rect.centerx,
+            self.player.rect.centery - rect.centery,
         )
+
+    def _next_target(self):
+        checkpoints = self.level.checkpoints.sprites()
+        for index, checkpoint in enumerate(checkpoints):
+            if index not in self._visited_checkpoints:
+                return 'checkpoint', index, checkpoint.rect
+        return 'goal', None, self.goal_rect
+
+    def _potential(self, distance):
+        screen_diagonal = math.hypot(screen_width, screen_height)
+        return max(0.0, 1.0 - min(1.0, distance / screen_diagonal))
+
+    def _episode_info(self, success=False, death_reason=None):
+        target_type, checkpoint_index, target_rect = self._next_target()
+        distance_to_target = self._distance_to_rect(target_rect)
+        if success:
+            distance_to_target = 0.0
+        return {
+            'success': bool(success),
+            'episode_length': self._episode_length,
+            'environment_steps': self._episode_length,
+            'final_distance_to_goal': self._distance_to_goal(),
+            'minimum_distance_to_goal': self._minimum_distance,
+            'distance_remaining_to_target': distance_to_target,
+            'target_type': target_type,
+            'next_checkpoint_index': checkpoint_index,
+            'death_reason': death_reason,
+            'checkpoints_reached': len(self._visited_checkpoints),
+            'deaths': self._deaths,
+            'final_goal_reached': self._final_goal_reached,
+            'distance_travelled_towards_checkpoints':
+                self._distance_travelled_towards_checkpoints,
+            'checkpoint_rewards_accumulated':
+                self._checkpoint_rewards_accumulated,
+            'distance_rewards_accumulated':
+                self._distance_rewards_accumulated,
+            'death_penalties_accumulated': self._death_penalties_accumulated,
+            'final_completion_reward_accumulated':
+                self._final_completion_reward_accumulated,
+            'total_episode_reward': self._episode_reward,
+            'level': self.level_number,
+        }
 
     def _distance_to_nearest_hazard(self):
         if not self.level.hazards:
@@ -176,15 +225,16 @@ class SMBEnv(gym.Env):
         self._minimum_distance = self._distance_to_goal()
         self._jump_held = False
         self._visited_checkpoints.clear()
+        self._deaths = 0
+        self._final_goal_reached = False
+        self._distance_travelled_towards_checkpoints = 0.0
+        self._checkpoint_rewards_accumulated = 0.0
+        self._distance_rewards_accumulated = 0.0
+        self._death_penalties_accumulated = 0.0
+        self._final_completion_reward_accumulated = 0.0
         self._done = False
         self._last_action = 0
-        self._last_info = {
-            'success': False,
-            'episode_length': 0,
-            'final_distance_to_goal': self._minimum_distance,
-            'death_reason': None,
-            'total_episode_reward': 0.0,
-        }
+        self._last_info = self._episode_info()
         return self._get_observation(), dict(self._last_info)
 
     def step(self, action):
@@ -198,7 +248,9 @@ class SMBEnv(gym.Env):
         jump_pressed = jump_action and not self._jump_held
         self._jump_held = jump_action
 
-        previous_distance = self._distance_to_goal()
+        _, _, previous_target_rect = self._next_target()
+        previous_target_distance = self._distance_to_rect(previous_target_rect)
+        previous_potential = self._potential(previous_target_distance)
         success, death_reason = self.level.step_single(action, jump_pressed)
         reached_checkpoints = []
         if not success and death_reason is None:
@@ -209,35 +261,60 @@ class SMBEnv(gym.Env):
                 ):
                     self._visited_checkpoints.add(index)
                     reached_checkpoints.append(index)
+        distance_after_movement = self._distance_to_rect(previous_target_rect)
+        if death_reason is None:
+            self._distance_travelled_towards_checkpoints += max(
+                0.0, previous_target_distance - distance_after_movement
+            )
         current_distance = self._distance_to_goal()
         self._episode_length += 1
         self._minimum_distance = min(self._minimum_distance, current_distance)
 
-        reward = -0.01
-        reward += self.distance_reward_scale * (
-            previous_distance - current_distance
-        ) / math.hypot(screen_width, screen_height)
-        reward += self.checkpoint_reward * len(reached_checkpoints)
         terminated = bool(success or death_reason is not None)
         truncated = not terminated and self._episode_length >= self.max_episode_steps
-        if success:
-            reward += 1_000.0
-        elif death_reason is not None:
-            reward -= 100.0
-        reward *= self.reward_scale
+        target_type, _, target_rect = self._next_target()
+        current_target_distance = self._distance_to_rect(target_rect)
+        next_potential = self._potential(current_target_distance)
+        if terminated:
+            next_potential = 0.0
+        distance_reward = self.config.distance_reward_scale * (
+            self.config.gamma * next_potential - previous_potential
+        )
+        checkpoint_reward = (
+            self.config.intermediate_checkpoint_reward * len(reached_checkpoints)
+        )
+        completion_reward = 0.0
+        if success and not self._final_goal_reached:
+            completion_reward = self.config.final_completion_reward
+            self._final_goal_reached = True
+        death_penalty = 0.0
+        if death_reason is not None and self._deaths == 0:
+            death_penalty = self.config.death_penalty
+            self._deaths += 1
+        reward_components = (
+            self.config.step_penalty
+            + distance_reward
+            + checkpoint_reward
+            + completion_reward
+            + death_penalty
+        )
+        reward = reward_components * self.config.reward_scale
+        self._checkpoint_rewards_accumulated += (
+            checkpoint_reward * self.config.reward_scale
+        )
+        self._distance_rewards_accumulated += (
+            distance_reward * self.config.reward_scale
+        )
+        self._death_penalties_accumulated += (
+            death_penalty * self.config.reward_scale
+        )
+        self._final_completion_reward_accumulated += (
+            completion_reward * self.config.reward_scale
+        )
         self._episode_reward += reward
         self._done = terminated or truncated
 
-        info = {
-            'success': bool(success),
-            'episode_length': self._episode_length,
-            'final_distance_to_goal': current_distance,
-            'minimum_distance_to_goal': self._minimum_distance,
-            'death_reason': death_reason,
-            'checkpoints_reached': len(self._visited_checkpoints),
-            'total_episode_reward': self._episode_reward,
-            'level': self.level_number,
-        }
+        info = self._episode_info(success=success, death_reason=death_reason)
         self._last_action = action
         self._last_info = info
         return self._get_observation(), float(reward), terminated, truncated, info

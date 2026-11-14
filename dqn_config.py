@@ -19,8 +19,11 @@ class DQNConfig:
     target_update_interval: int = 1_000
     gradient_clip: float = 10.0
     reward_scale: float = 1.0
-    distance_reward_scale: float = 0.5
-    checkpoint_reward: float = 100.0
+    step_penalty: float = -0.01
+    death_penalty: float = -30.0
+    intermediate_checkpoint_reward: float = 200.0
+    final_completion_reward: float = 1_000.0
+    distance_reward_scale: float = 2.0
     checkpoint_interval: int = 25
     checkpoint_dir: str = 'checkpoints/dqn'
     log_dir: str = 'logs/dqn'
@@ -46,3 +49,9 @@ class DQNConfig:
             raise ValueError("hidden_size and gradient_clip must be positive")
         if self.checkpoint_interval <= 0:
             raise ValueError("checkpoint_interval must be positive")
+        if self.reward_scale < 0 or self.distance_reward_scale < 0:
+            raise ValueError("reward scales must be non-negative")
+        if self.step_penalty > 0 or self.death_penalty > 0:
+            raise ValueError("step_penalty and death_penalty must be non-positive")
+        if self.intermediate_checkpoint_reward < 0 or self.final_completion_reward < 0:
+            raise ValueError("checkpoint and completion rewards must be non-negative")
