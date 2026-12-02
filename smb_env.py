@@ -17,6 +17,7 @@ MASK_BACKGROUND = (0, 0, 0)
 MASK_SOLID = (255, 255, 255)
 MASK_HAZARD = (0, 0, 255)
 MASK_GOAL = (0, 255, 0)
+MASK_CHECKPOINT = (255, 255, 0)
 MASK_PLAYER = (255, 0, 0)
 
 
@@ -400,6 +401,9 @@ class SMBEnv(gym.Env):
             pygame.draw.rect(self._surface, MASK_HAZARD, hazard.rect)
         for goal in self.level.ckpts:
             pygame.draw.rect(self._surface, MASK_GOAL, goal.rect)
+        for checkpoint in self.level.checkpoints:
+            checkpoint_marker = checkpoint.rect.inflate(20, 20)
+            pygame.draw.rect(self._surface, MASK_CHECKPOINT, checkpoint_marker)
 
         player_mask = pygame.mask.from_surface(self.player.image)
         player_silhouette = player_mask.to_surface(

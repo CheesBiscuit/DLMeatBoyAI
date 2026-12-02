@@ -162,9 +162,11 @@ get a larger return. Set `--completion-speed-bonus` to tune this for CNN
 training; changing it requires a fresh run rather than resuming a replay buffer
 with rewards collected under the old bonus.
 Pixel-DQN frames are semantic color masks: black background, white solid
-surfaces/slopes, blue hazards, green goal, and a red player silhouette. The
-level artwork is excluded so decorative background colors do not become model
-features. Checkpoints trained on the earlier raw RGB frames need a fresh run.
+surfaces/slopes, blue hazards, green goal, yellow intermediate checkpoints,
+and a red player silhouette. The level artwork is excluded so decorative
+background colors do not become model features. Yellow checkpoint cues are
+enlarged in the CNN input so they remain visible after downscaling. Checkpoints
+trained on earlier raw RGB or semantic-mask frames need a fresh run.
 Resume or evaluate the pixel model with:
 
 ```powershell

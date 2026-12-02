@@ -24,6 +24,7 @@ from pixel_dqn import (
     RGB_CHANNELS,
 )
 from smb_env import SMBEnv
+from tiles import Ckpt
 
 
 def rgb_frame(value):
@@ -88,6 +89,9 @@ class PixelDQNTests(unittest.TestCase):
         try:
             env.reset()
             self.assertFalse(env.closed)
+            env.level.checkpoints.add(
+                Ckpt((300, 200), 10, 10, 'yellow')
+            )
             frame = env.get_frame()
             self.assertEqual(
                 frame.shape, (FRAME_SIZE, FRAME_SIZE, RGB_CHANNELS)
@@ -104,6 +108,7 @@ class PixelDQNTests(unittest.TestCase):
                     (255, 255, 255),
                     (0, 0, 255),
                     (0, 255, 0),
+                    (255, 255, 0),
                     (255, 0, 0),
                 },
             )
@@ -111,7 +116,12 @@ class PixelDQNTests(unittest.TestCase):
             self.assertIn((255, 255, 255), palette)
             self.assertIn((0, 0, 255), palette)
             self.assertIn((0, 255, 0), palette)
+            self.assertIn((255, 255, 0), palette)
             self.assertIn((255, 0, 0), palette)
+            checkpoint_pixels = np.all(
+                frame == (255, 255, 0), axis=2
+            )
+            self.assertGreaterEqual(int(checkpoint_pixels.sum()), 9)
             stack = PixelFrameStack(frame)
             next_frame = np.zeros_like(frame)
             next_stack = stack.append(next_frame)
