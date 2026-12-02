@@ -25,6 +25,10 @@ from pixel_dqn import (
 )
 from smb_env import SMBEnv
 from tiles import Ckpt
+from train_pixel_dqn import (
+    evaluate_greedy_policy,
+    should_save_validated_policy,
+)
 
 
 def rgb_frame(value):
@@ -302,6 +306,112 @@ class PixelDQNTests(unittest.TestCase):
             self.assertEqual(checkpoint['color_mode'], 'rgb')
             self.assertEqual(checkpoint['observation_mode'], OBSERVATION_MODE)
             self.assertEqual(len(restored_agent.replay_buffer), 2)
+
+    def test_policy_checkpoint_round_trip_and_resume_rejection(self):
+        config = DQNConfig(
+            replay_capacity=2,
+            batch_size=1,
+            learning_starts=0,
+        )
+        agent = PixelDQNAgent(6, config, device='cpu')
+        validation = {
+            'episodes': 10,
+            'successes': 9,
+            'success_rate': 0.9,
+            'average_completion_time_seconds': 4.0,
+            'minimum_success_rate': 0.9,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint_path = Path(directory) / 'best.pt'
+            agent.save_policy_checkpoint(checkpoint_path, 100, validation)
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
+            restored = PixelDQNAgent(6, config, device='cpu')
+            restored.load_policy_checkpoint(checkpoint)
+
+            self.assertEqual(restored.epsilon, 0.0)
+            self.assertEqual(checkpoint['checkpoint_type'], 'policy')
+            self.assertEqual(checkpoint['validation'], validation)
+            for actual, expected in zip(
+                restored.online_network.parameters(),
+                agent.online_network.parameters(),
+            ):
+                self.assertTrue(torch.equal(actual, expected))
+            with self.assertRaisesRegex(ValueError, 'inference-only'):
+                restored.load_checkpoint(checkpoint_path)
+
+    def test_greedy_validation_reports_successes_and_uses_no_exploration(self):
+        class ValidationEnv:
+            metadata = {'render_fps': 60}
+
+            def __init__(self):
+                self.seeds = []
+
+            def reset(self, seed):
+                self.seeds.append(seed)
+                self.current_seed = seed
+
+            def get_frame(self, size):
+                return np.zeros((size[0], size[1], RGB_CHANNELS), dtype=np.uint8)
+
+            def step(self, action):
+                return (
+                    None,
+                    0.0,
+                    True,
+                    False,
+                    {
+                        'success': self.current_seed == 102,
+                        'episode_length': 60,
+                    },
+                )
+
+        class ValidationAgent:
+            def __init__(self):
+                self.exploration_flags = []
+
+            def select_action(self, state, explore=True):
+                self.exploration_flags.append(explore)
+                return 0
+
+        env = ValidationEnv()
+        agent = ValidationAgent()
+        result = evaluate_greedy_policy(agent, env, episodes=2, seed=101)
+
+        self.assertEqual(env.seeds, [101, 102])
+        self.assertEqual(agent.exploration_flags, [False, False])
+        self.assertEqual(result['successes'], 1)
+        self.assertEqual(result['success_rate'], 0.5)
+        self.assertEqual(result['average_completion_time_seconds'], 1.0)
+
+    def test_only_qualifying_improved_validation_replaces_best_policy(self):
+        baseline = {
+            'successes': 8,
+            'success_rate': 0.8,
+            'average_completion_time_seconds': 4.0,
+        }
+        self.assertFalse(should_save_validated_policy(baseline, None, 0.9))
+
+        qualifying = {
+            'successes': 9,
+            'success_rate': 0.9,
+            'average_completion_time_seconds': 4.5,
+        }
+        self.assertTrue(
+            should_save_validated_policy(qualifying, None, 0.9)
+        )
+        self.assertFalse(
+            should_save_validated_policy(qualifying, qualifying, 0.9)
+        )
+        faster_tie = dict(
+            qualifying, average_completion_time_seconds=4.0
+        )
+        self.assertTrue(
+            should_save_validated_policy(faster_tie, qualifying, 0.9)
+        )
+        no_success = dict(qualifying, successes=0, success_rate=0.0)
+        self.assertFalse(
+            should_save_validated_policy(no_success, None, 0.0)
+        )
 
     def test_grayscale_pixel_checkpoint_is_rejected_with_retraining_guidance(self):
         config = DQNConfig(

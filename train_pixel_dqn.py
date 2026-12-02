@@ -7,8 +7,15 @@ from dependency_manager import ensure_dependencies
 
 ensure_dependencies('gymnasium', 'matplotlib', 'numpy', 'pygame', 'torch')
 
+import torch
+
 from dqn_config import DQNConfig
-from pixel_dqn import FRAME_SIZE, PixelDQNAgent, PixelFrameStack
+from pixel_dqn import (
+    FRAME_SIZE,
+    OBSERVATION_MODE,
+    PixelDQNAgent,
+    PixelFrameStack,
+)
 from smb_env import SMBEnv
 from train_dqn import (
     read_statistics,
@@ -17,6 +24,85 @@ from train_dqn import (
     write_episode,
     write_statistics,
 )
+
+
+def evaluate_greedy_policy(agent, env, episodes, seed):
+    successful_completion_times = []
+    successes = 0
+    for episode_index in range(episodes):
+        env.reset(seed=seed + episode_index)
+        stack = PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
+        state = stack.frames.copy()
+        terminated = False
+        truncated = False
+        info = {}
+        while not (terminated or truncated):
+            action = agent.select_action(state, explore=False)
+            _, _, terminated, truncated, info = env.step(action)
+            state = stack.append(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
+        if info['success']:
+            successes += 1
+            successful_completion_times.append(
+                info['episode_length'] / env.metadata['render_fps']
+            )
+    return {
+        'episodes': episodes,
+        'successes': successes,
+        'success_rate': successes / episodes,
+        'average_completion_time_seconds': (
+            statistics.fmean(successful_completion_times)
+            if successful_completion_times
+            else None
+        ),
+    }
+
+
+def should_save_validated_policy(validation, best_validation, minimum_success_rate):
+    if (
+        validation['successes'] == 0
+        or validation['success_rate'] < minimum_success_rate
+    ):
+        return False
+    if best_validation is None:
+        return True
+    if validation['success_rate'] > best_validation['success_rate']:
+        return True
+    if validation['success_rate'] < best_validation['success_rate']:
+        return False
+    average_time = validation['average_completion_time_seconds']
+    best_average_time = best_validation.get('average_completion_time_seconds')
+    return (
+        average_time is not None
+        and (best_average_time is None or average_time < best_average_time)
+    )
+
+
+def load_existing_best_validation(path, config):
+    if not path.exists():
+        return None
+    checkpoint = torch.load(path, map_location='cpu')
+    saved_config = checkpoint.get('config', {})
+    if (
+        checkpoint.get('model_type') != 'pixel_dqn'
+        or checkpoint.get('checkpoint_type') != 'policy'
+        or checkpoint.get('observation_mode') != OBSERVATION_MODE
+        or saved_config.get('level', config.level) != config.level
+        or saved_config.get(
+            'max_episode_steps', config.max_episode_steps
+        )
+        != config.max_episode_steps
+        or saved_config.get('reward_scale', config.reward_scale)
+        != config.reward_scale
+        or saved_config.get(
+            'completion_speed_bonus', config.completion_speed_bonus
+        )
+        != config.completion_speed_bonus
+    ):
+        return None
+    validation = checkpoint.get('validation')
+    if not validation or 'success_rate' not in validation:
+        return None
+    return validation
 
 
 def parse_args():
@@ -40,6 +126,24 @@ def parse_args():
         type=float,
         default=DQNConfig().completion_speed_bonus,
         help='Reward added for each unused episode step on completion.',
+    )
+    parser.add_argument(
+        '--validation-interval',
+        type=int,
+        default=100,
+        help='Run greedy validation every N completed training episodes.',
+    )
+    parser.add_argument(
+        '--validation-episodes',
+        type=int,
+        default=10,
+        help='Greedy episodes per validation run.',
+    )
+    parser.add_argument(
+        '--minimum-validation-success-rate',
+        type=float,
+        default=0.9,
+        help='Minimum greedy success rate required to save best.pt.',
     )
     parser.add_argument('--epsilon-progress-floor', type=float, default=0.3)
     parser.add_argument('--epsilon-progress-window', type=int, default=20)
@@ -66,6 +170,12 @@ def main():
     args = parse_args()
     if args.num_agents <= 0:
         raise ValueError("--num-agents must be positive")
+    if args.validation_interval <= 0:
+        raise ValueError("validation-interval must be positive")
+    if args.validation_episodes <= 0:
+        raise ValueError("validation-episodes must be positive")
+    if not 0.0 <= args.minimum_validation_success_rate <= 1.0:
+        raise ValueError("minimum-validation-success-rate must be between 0 and 1")
     config = replace(
         DQNConfig(),
         level=args.level,
@@ -86,15 +196,25 @@ def main():
         log_dir='logs/pixel_dqn',
     )
     run_dir, checkpoint_path = training_output_paths(config, args.resume)
+    resume_path = (
+        checkpoint_path if args.resume == 'auto' else Path(args.resume)
+    ) if args.resume is not None else None
+    if resume_path is not None and resume_path.name == 'best.pt':
+        raise ValueError(
+            "best.pt is for evaluation only; resume training from latest.pt."
+        )
+    best_checkpoint_path = checkpoint_path.with_name('best.pt')
     csv_path = run_dir / 'episodes.csv'
     plot_path = run_dir / 'training_metrics.png'
 
     envs = []
     agent = None
+    validation_env = None
     statistics_rows = []
     start_episode = 0
     completed_episode = start_episode
     render_window_closed = False
+    best_validation = None
     try:
         for index in range(args.num_agents):
             envs.append(
@@ -105,15 +225,20 @@ def main():
                     config=config,
                 )
             )
+        validation_env = SMBEnv(
+            level=config.level,
+            max_episode_steps=config.max_episode_steps,
+            config=config,
+        )
         agent = PixelDQNAgent(
             action_count=envs[0].action_space.n,
             config=config,
             device=None if args.device == 'auto' else args.device,
         )
+        best_validation = load_existing_best_validation(
+            best_checkpoint_path, config
+        )
         if args.resume is not None:
-            resume_path = (
-                checkpoint_path if args.resume == 'auto' else Path(args.resume)
-            )
             checkpoint = agent.load_checkpoint(resume_path)
             start_episode = int(checkpoint['episode'])
             statistics_rows = (
@@ -130,7 +255,7 @@ def main():
 
         print(
             f"Training pixel DQN on level {config.level} with {args.num_agents} "
-            f"parallel agents using {agent.device}; output: {checkpoint_path}"
+            f"parallel agents using {agent.device}; latest: {checkpoint_path}"
         )
         completed_episode = start_episode
         stream_episode_counts = [0] * args.num_agents
@@ -265,6 +390,51 @@ def main():
                     agent.save_checkpoint(
                         checkpoint_path, completed_episode, statistics_rows
                     )
+                if (
+                    completed_episode % args.validation_interval == 0
+                    or completed_episode == config.episodes
+                ):
+                    validation = evaluate_greedy_policy(
+                        agent,
+                        validation_env,
+                        args.validation_episodes,
+                        config.seed + 1_000_000,
+                    )
+                    average_time = validation[
+                        'average_completion_time_seconds'
+                    ]
+                    average_time_text = (
+                        f'{average_time:.2f}s'
+                        if average_time is not None
+                        else 'n/a'
+                    )
+                    print(
+                        f"Greedy validation @ episode {completed_episode}: "
+                        f"{validation['successes']}/{validation['episodes']} "
+                        f"({validation['success_rate']:.1%}), "
+                        f"average completion {average_time_text}"
+                    )
+                    if should_save_validated_policy(
+                        validation,
+                        best_validation,
+                        args.minimum_validation_success_rate,
+                    ):
+                        validation_metadata = dict(
+                            validation,
+                            minimum_success_rate=(
+                                args.minimum_validation_success_rate
+                            ),
+                        )
+                        agent.save_policy_checkpoint(
+                            best_checkpoint_path,
+                            completed_episode,
+                            validation_metadata,
+                        )
+                        best_validation = validation
+                        print(
+                            f"Validated policy saved to "
+                            f"{best_checkpoint_path}"
+                        )
 
                 if completed_episode < config.episodes:
                     stream_episode_counts[index] += 1
@@ -296,8 +466,21 @@ def main():
     finally:
         for env in envs:
             env.close()
+        if validation_env is not None:
+            validation_env.close()
 
     save_training_plot(statistics_rows, plot_path)
+    if best_validation is None:
+        print(
+            "No policy met the greedy validation threshold; latest.pt is not "
+            "validated for simulation."
+        )
+    else:
+        print(
+            f"Best validated policy: {best_checkpoint_path} "
+            f"({best_validation['successes']}/{best_validation['episodes']} "
+            f"greedy successes)"
+        )
     print(f"Statistics: {csv_path}")
     print(f"Graphs: {plot_path}")
 

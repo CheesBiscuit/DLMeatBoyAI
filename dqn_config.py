@@ -6,7 +6,7 @@ class DQNConfig:
     seed: int = 0
     level: int = 2
     episodes: int = 10_000
-    max_episode_steps: int = 2_000
+    max_episode_steps: int = 1_000
     replay_capacity: int = 100_000
     batch_size: int = 64
     learning_starts: int = 2_000

@@ -470,10 +470,61 @@ class PixelDQNAgent:
             if temp_path is not None and temp_path.exists():
                 temp_path.unlink()
 
+    def save_policy_checkpoint(self, path, episode, validation_metrics):
+        path = Path(path).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint = {
+            'model_type': 'pixel_dqn',
+            'checkpoint_type': 'policy',
+            'color_mode': 'rgb',
+            'observation_mode': OBSERVATION_MODE,
+            'online_network': self.online_network.state_dict(),
+            'episode': episode,
+            'config': asdict(self.config),
+            'action_count': self.action_count,
+            'validation': dict(validation_metrics),
+        }
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp', delete=False
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+            torch.save(checkpoint, temp_path)
+            replace_with_retry(temp_path, path)
+        finally:
+            if temp_path is not None and temp_path.exists():
+                temp_path.unlink()
+
+    def load_policy_checkpoint(self, checkpoint):
+        if (
+            checkpoint.get('model_type') != 'pixel_dqn'
+            or checkpoint.get('checkpoint_type') != 'policy'
+        ):
+            raise ValueError("Checkpoint is not a validated pixel-DQN policy")
+        if checkpoint.get('color_mode') != 'rgb':
+            raise ValueError("Pixel-DQN policy checkpoint is not RGB")
+        if checkpoint.get('observation_mode') != OBSERVATION_MODE:
+            raise ValueError(
+                "Pixel-DQN policy uses an incompatible observation format"
+            )
+        if checkpoint['action_count'] != self.action_count:
+            raise ValueError("Checkpoint action count does not match the environment")
+        self.online_network.load_state_dict(checkpoint['online_network'])
+        self.target_network.load_state_dict(self.online_network.state_dict())
+        self.target_network.eval()
+        self.epsilon = 0.0
+        return checkpoint
+
     def load_checkpoint(self, path):
         checkpoint = torch.load(path, map_location=self.device)
         if checkpoint.get('model_type') != 'pixel_dqn':
             raise ValueError("Checkpoint is not a pixel-based DQN model")
+        if checkpoint.get('checkpoint_type') == 'policy':
+            raise ValueError(
+                "This is an inference-only policy checkpoint; resume training "
+                "from latest.pt instead."
+            )
         if checkpoint.get('color_mode', 'grayscale') != 'rgb':
             raise ValueError(
                 "This pixel-DQN checkpoint uses grayscale frames and is "

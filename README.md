@@ -167,6 +167,17 @@ and a red player silhouette. The level artwork is excluded so decorative
 background colors do not become model features. Yellow checkpoint cues are
 enlarged in the CNN input so they remain visible after downscaling. Checkpoints
 trained on earlier raw RGB or semantic-mask frames need a fresh run.
+
+Pixel training runs greedy validation every 100 completed training episodes
+and at the end of training, using 10 episodes with exploration disabled. It
+saves a compact `best.pt` policy when the success rate is at least 90%;
+`latest.pt` remains the full checkpoint used to resume training. Configure the
+validation interval, episode count, and success threshold with
+`--validation-interval`, `--validation-episodes`, and
+`--minimum-validation-success-rate`. Pixel evaluation prefers the newest
+validated `best.pt`; if none exists, it uses the newest `latest.pt` and warns
+that the policy has not passed greedy validation.
+
 Resume or evaluate the pixel model with:
 
 ```powershell

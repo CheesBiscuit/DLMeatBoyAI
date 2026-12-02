@@ -37,15 +37,31 @@ def parse_args():
     return parser.parse_args()
 
 
+def default_checkpoint_path(level):
+    level_dir = Path('checkpoints/pixel_dqn') / f'level_{level}'
+    best_paths = list(level_dir.glob('run_*/best.pt'))
+    root_best = level_dir / 'best.pt'
+    if root_best.exists():
+        best_paths.append(root_best)
+    if best_paths:
+        return max(best_paths, key=lambda path: path.stat().st_mtime)
+
+    latest_paths = list(level_dir.glob('run_*/latest.pt'))
+    root_latest = level_dir / 'latest.pt'
+    if root_latest.exists():
+        latest_paths.append(root_latest)
+    if latest_paths:
+        return max(latest_paths, key=lambda path: path.stat().st_mtime)
+    return root_latest
+
+
 def main():
     args = parse_args()
     if args.episodes <= 0:
         raise ValueError("episodes must be positive")
     if not 0.0 <= args.epsilon <= 1.0:
         raise ValueError("--epsilon must be between 0 and 1")
-    checkpoint_path = args.checkpoint or (
-        Path('checkpoints/pixel_dqn') / f'level_{args.level}' / 'latest.pt'
-    )
+    checkpoint_path = args.checkpoint or default_checkpoint_path(args.level)
     saved_checkpoint = torch.load(checkpoint_path, map_location='cpu')
     if saved_checkpoint.get('model_type') != 'pixel_dqn':
         raise ValueError("Checkpoint is not a pixel-based DQN model")
@@ -56,7 +72,6 @@ def main():
         if key in config_fields
     }
     config = replace(DQNConfig(**saved_config), level=args.level)
-    del saved_checkpoint
     max_episode_steps = args.max_episode_steps or config.max_episode_steps
     env = SMBEnv(
         level=args.level,
@@ -69,7 +84,23 @@ def main():
         config=config,
         device=None if args.device == 'auto' else args.device,
     )
-    agent.load_checkpoint(checkpoint_path)
+    if saved_checkpoint.get('checkpoint_type') == 'policy':
+        agent.load_policy_checkpoint(saved_checkpoint)
+        validation = saved_checkpoint['validation']
+        print(
+            f"Using validated greedy policy from episode "
+            f"{saved_checkpoint['episode']}: "
+            f"{validation['successes']}/{validation['episodes']} successes "
+            f"({validation['success_rate']:.1%}, required "
+            f"{validation.get('minimum_success_rate', 0.0):.1%})."
+        )
+    else:
+        agent.load_checkpoint(checkpoint_path)
+        print(
+            "Warning: this is a training checkpoint, not a greedily "
+            "validated policy."
+        )
+    print(f"Checkpoint: {checkpoint_path}")
     agent.epsilon = args.epsilon
 
     rewards = []
