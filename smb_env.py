@@ -13,6 +13,13 @@ from level_data import lvls
 from settings import screen_height, screen_width
 
 
+MASK_BACKGROUND = (0, 0, 0)
+MASK_SOLID = (255, 255, 255)
+MASK_HAZARD = (0, 0, 255)
+MASK_GOAL = (0, 255, 0)
+MASK_PLAYER = (255, 0, 0)
+
+
 ACTION_NAMES = (
     'nothing',
     'left',
@@ -68,6 +75,7 @@ class SMBEnv(gym.Env):
         self._distance_rewards_accumulated = 0.0
         self._death_penalties_accumulated = 0.0
         self._final_completion_reward_accumulated = 0.0
+        self._completion_speed_reward_accumulated = 0.0
         self._last_action = 0
         self._last_info = {}
 
@@ -113,6 +121,10 @@ class SMBEnv(gym.Env):
     @property
     def goal_rect(self):
         return self.level.ckpts.sprite.rect
+
+    @property
+    def closed(self):
+        return self._closed
 
     def _distance_to_goal(self):
         return self._distance_to_rect(self.goal_rect)
@@ -161,6 +173,8 @@ class SMBEnv(gym.Env):
             'death_penalties_accumulated': self._death_penalties_accumulated,
             'final_completion_reward_accumulated':
                 self._final_completion_reward_accumulated,
+            'completion_speed_reward_accumulated':
+                self._completion_speed_reward_accumulated,
             'total_episode_reward': self._episode_reward,
             'level': self.level_number,
         }
@@ -232,6 +246,7 @@ class SMBEnv(gym.Env):
         self._distance_rewards_accumulated = 0.0
         self._death_penalties_accumulated = 0.0
         self._final_completion_reward_accumulated = 0.0
+        self._completion_speed_reward_accumulated = 0.0
         self._done = False
         self._last_action = 0
         self._last_info = self._episode_info()
@@ -245,7 +260,12 @@ class SMBEnv(gym.Env):
 
         action = int(action)
         jump_action = action in (3, 4, 5)
-        jump_pressed = jump_action and not self._jump_held
+        player = self.player
+        jump_ready = player.on_ground or (
+            (player.on_left or player.on_right)
+            and player.block_wall_jump == 0
+        )
+        jump_pressed = jump_action and (not self._jump_held or jump_ready)
         self._jump_held = jump_action
 
         _, _, previous_target_rect = self._next_target()
@@ -284,8 +304,13 @@ class SMBEnv(gym.Env):
             self.config.intermediate_checkpoint_reward * len(reached_checkpoints)
         )
         completion_reward = 0.0
+        completion_speed_reward = 0.0
         if success and not self._final_goal_reached:
+            remaining_steps = max(0, self.max_episode_steps - self._episode_length)
             completion_reward = self.config.final_completion_reward
+            completion_speed_reward = (
+                self.config.completion_speed_bonus * remaining_steps
+            )
             self._final_goal_reached = True
         death_penalty = 0.0
         if death_reason is not None and self._deaths == 0:
@@ -296,6 +321,7 @@ class SMBEnv(gym.Env):
             + distance_reward
             + checkpoint_reward
             + completion_reward
+            + completion_speed_reward
             + death_penalty
         )
         reward = reward_components * self.config.reward_scale
@@ -310,6 +336,9 @@ class SMBEnv(gym.Env):
         )
         self._final_completion_reward_accumulated += (
             completion_reward * self.config.reward_scale
+        )
+        self._completion_speed_reward_accumulated += (
+            completion_speed_reward * self.config.reward_scale
         )
         self._episode_reward += reward
         self._done = terminated or truncated
@@ -328,14 +357,7 @@ class SMBEnv(gym.Env):
                 self.close()
                 return None
 
-        self._surface.blit(self.level.background, (0, 0))
-        self.level.tiles.draw(self._surface)
-        self.level.diagonal_tiles.draw(self._surface)
-        self.level.hazards.draw(self._surface)
-        self.level.ckpts.draw(self._surface)
-        self.level.checkpoints.draw(self._surface)
-        self._surface.blit(self.player.image, self.player.rect)
-
+        self._draw_scene()
         font = pygame.font.Font(None, 22)
         lines = (
             f"Action: {ACTION_NAMES[self._last_action]}",
@@ -351,6 +373,49 @@ class SMBEnv(gym.Env):
         pygame.display.flip()
         self._clock.tick(self.metadata['render_fps'])
         return None
+
+    def get_frame(self, size=(84, 84)):
+        if self._closed:
+            raise RuntimeError("Cannot capture a frame from a closed environment")
+        if len(size) != 2 or any(not isinstance(dimension, int) or dimension <= 0 for dimension in size):
+            raise ValueError("Frame size must contain two positive integers")
+
+        self._draw_masked_scene()
+        scaled_surface = pygame.transform.scale(self._surface, size)
+        rgb = pygame.surfarray.array3d(scaled_surface).transpose(1, 0, 2)
+        return rgb.copy()
+
+    def _draw_masked_scene(self):
+        self._surface.fill(MASK_BACKGROUND)
+        for tile in self.level.tiles:
+            pygame.draw.rect(self._surface, MASK_SOLID, tile.rect)
+        for tile in self.level.diagonal_tiles:
+            mask = pygame.mask.from_surface(tile.image)
+            silhouette = mask.to_surface(
+                setcolor=MASK_SOLID,
+                unsetcolor=(*MASK_BACKGROUND, 0),
+            )
+            self._surface.blit(silhouette, tile.rect)
+        for hazard in self.level.hazards:
+            pygame.draw.rect(self._surface, MASK_HAZARD, hazard.rect)
+        for goal in self.level.ckpts:
+            pygame.draw.rect(self._surface, MASK_GOAL, goal.rect)
+
+        player_mask = pygame.mask.from_surface(self.player.image)
+        player_silhouette = player_mask.to_surface(
+            setcolor=MASK_PLAYER,
+            unsetcolor=(*MASK_BACKGROUND, 0),
+        )
+        self._surface.blit(player_silhouette, self.player.rect)
+
+    def _draw_scene(self):
+        self._surface.blit(self.level.background, (0, 0))
+        self.level.tiles.draw(self._surface)
+        self.level.diagonal_tiles.draw(self._surface)
+        self.level.hazards.draw(self._surface)
+        self.level.ckpts.draw(self._surface)
+        self.level.checkpoints.draw(self._surface)
+        self._surface.blit(self.player.image, self.player.rect)
 
     def close(self):
         if self._display is not None and pygame.display.get_init():

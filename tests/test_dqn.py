@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 
@@ -15,6 +16,7 @@ from level_data import lvls
 from settings import level_map, screen_height, screen_width
 from smb_env import SMBEnv
 from tiles import Ckpt
+from train_dqn import evaluate_greedy_policy, should_save_validated_policy
 
 
 class DQNEnvironmentTests(unittest.TestCase):
@@ -56,7 +58,7 @@ class DQNEnvironmentTests(unittest.TestCase):
         finally:
             env.close()
 
-    def test_jump_action_is_triggered_only_on_press(self):
+    def test_held_jump_does_not_retrigger_while_airborne(self):
         env = SMBEnv(level=2, max_episode_steps=20)
         try:
             env.reset()
@@ -67,6 +69,38 @@ class DQNEnvironmentTests(unittest.TestCase):
             env.step(3)
             self.assertGreater(env.player.direction.y, first_vertical_velocity)
             self.assertLess(env.player.direction.y, 0)
+        finally:
+            env.close()
+
+    def test_held_jump_action_retriggers_when_grounded(self):
+        env = SMBEnv(level=2, max_episode_steps=20)
+        try:
+            env.reset()
+            env.player.on_ground = True
+            env.player.direction.y = 0
+            env.step(3)
+
+            env.player.on_ground = True
+            env.player.direction.y = 0
+            env.step(3)
+
+            self.assertLess(env.player.direction.y, 0)
+        finally:
+            env.close()
+
+    def test_held_jump_retriggers_when_wall_jump_cooldown_is_ready(self):
+        env = SMBEnv(level=2, max_episode_steps=20)
+        try:
+            env.reset()
+            env.player.on_ground = False
+            env.player.on_left = True
+            env.player.block_wall_jump = 0
+            env.player.direction.update(0, 0)
+            env._jump_held = True
+
+            env.step(5)
+
+            self.assertTrue(env.player.wall_jump_right)
         finally:
             env.close()
 
@@ -110,11 +144,47 @@ class DQNEnvironmentTests(unittest.TestCase):
             self.assertTrue(info['final_goal_reached'])
             self.assertIsNone(info['death_reason'])
             self.assertEqual(info['final_completion_reward_accumulated'], 1_000.0)
+            self.assertEqual(
+                info['completion_speed_reward_accumulated'], 19.0
+            )
             self.assertGreater(reward, 0)
             with self.assertRaises(RuntimeError):
                 env.step(0)
         finally:
             env.close()
+
+    def test_faster_goal_completion_earns_more_episode_reward(self):
+        def complete_after_wait(wait_steps):
+            config = DQNConfig(
+                step_penalty=-0.01,
+                completion_speed_bonus=1.0,
+                distance_reward_scale=0.0,
+                intermediate_checkpoint_reward=0.0,
+            )
+            env = SMBEnv(
+                level=2,
+                max_episode_steps=10,
+                config=config,
+            )
+            try:
+                env.reset(seed=0)
+                step_results = [(False, None)] * wait_steps + [(True, None)]
+                with patch.object(env.level, 'step_single', side_effect=step_results):
+                    for _ in range(wait_steps + 1):
+                        _, _, _, _, info = env.step(0)
+                self.assertTrue(info['success'])
+                return (
+                    info['total_episode_reward'],
+                    info['completion_speed_reward_accumulated'],
+                )
+            finally:
+                env.close()
+
+        fast_reward, fast_speed_reward = complete_after_wait(0)
+        delayed_reward, delayed_speed_reward = complete_after_wait(4)
+        self.assertEqual(fast_speed_reward, 9.0)
+        self.assertEqual(delayed_speed_reward, 5.0)
+        self.assertAlmostEqual(fast_reward - delayed_reward, 4.04)
 
     def test_episode_limit_truncates_without_terminating(self):
         env = SMBEnv(level=2, max_episode_steps=1)
@@ -133,6 +203,7 @@ class DQNEnvironmentTests(unittest.TestCase):
         env = SMBEnv(level=2, max_episode_steps=5)
         try:
             env.reset()
+            env.level.checkpoints.empty()
             env.level.checkpoints.add(
                 Ckpt(env.player.rect.topleft, 10, 10, 'yellow')
             )
@@ -142,7 +213,7 @@ class DQNEnvironmentTests(unittest.TestCase):
             self.assertLess(second_reward, 1)
             self.assertEqual(first_info['checkpoints_reached'], 1)
             self.assertEqual(second_info['checkpoints_reached'], 1)
-            self.assertEqual(
+            self.assertAlmostEqual(
                 second_info['checkpoint_rewards_accumulated'], 200.0
             )
         finally:
@@ -183,6 +254,7 @@ class DQNEnvironmentTests(unittest.TestCase):
         env = SMBEnv(level=2, max_episode_steps=10)
         try:
             env.reset()
+            env.level.checkpoints.empty()
             start_x, start_y = env.player.rect.topleft
             first = Ckpt((start_x, start_y), 10, 10, 'yellow')
             second = Ckpt((start_x + 250, start_y), 10, 10, 'yellow')
@@ -217,6 +289,7 @@ class DQNEnvironmentTests(unittest.TestCase):
     def test_no_intermediate_checkpoints_targets_goal_and_death_has_no_positive_shaping(self):
         env = SMBEnv(level=2, max_episode_steps=5, config=DQNConfig())
         try:
+            env.level.checkpoints.empty()
             _, reset_info = env.reset()
             self.assertEqual(reset_info['target_type'], 'goal')
             self.assertIsNone(reset_info['next_checkpoint_index'])
@@ -315,6 +388,129 @@ class DQNAgentTests(unittest.TestCase):
                     self.assertTrue(torch_equal(actual, expected))
         finally:
             env.close()
+
+    def test_checkpoint_rejects_different_reward_scale(self):
+        old_config = DQNConfig(
+            reward_scale=1.0,
+            replay_capacity=2,
+            batch_size=1,
+            learning_starts=0,
+            hidden_size=8,
+        )
+        new_config = DQNConfig(
+            reward_scale=0.001,
+            replay_capacity=2,
+            batch_size=1,
+            learning_starts=0,
+            hidden_size=8,
+        )
+        old_agent = DQNAgent(12, 6, config=old_config, device='cpu')
+        new_agent = DQNAgent(12, 6, config=new_config, device='cpu')
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / 'old-rewards.pt'
+            old_agent.save_checkpoint(checkpoint, episode=1)
+            with self.assertRaisesRegex(ValueError, 'reward scale'):
+                new_agent.load_checkpoint(checkpoint)
+
+    def test_policy_checkpoint_loads_for_inference_without_training_state(self):
+        config = DQNConfig(
+            replay_capacity=4,
+            batch_size=1,
+            learning_starts=1,
+            hidden_size=8,
+        )
+        agent = DQNAgent(12, 6, config=config, device='cpu')
+        metrics = {
+            'episodes': 10,
+            'successes': 9,
+            'success_rate': 0.9,
+            'average_completion_time_seconds': 4.0,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint_path = Path(directory) / 'best.pt'
+            agent.save_policy_checkpoint(checkpoint_path, 20, metrics)
+            import torch
+
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
+            restored = DQNAgent(12, 6, config=config, device='cpu')
+            restored.load_policy_checkpoint(checkpoint)
+
+            self.assertEqual(restored.epsilon, 0.0)
+            self.assertEqual(len(restored.replay_buffer), 0)
+            self.assertEqual(checkpoint['validation'], metrics)
+            for actual, expected in zip(
+                restored.online_network.parameters(),
+                agent.online_network.parameters(),
+            ):
+                self.assertTrue(torch_equal(actual, expected))
+            with self.assertRaisesRegex(ValueError, 'inference-only'):
+                restored.load_checkpoint(checkpoint_path)
+
+    def test_greedy_validation_uses_deterministic_actions_and_reports_success(self):
+        class ValidationEnv:
+            metadata = {'render_fps': 60}
+
+            def __init__(self):
+                self.seeds = []
+
+            def reset(self, seed):
+                self.seeds.append(seed)
+                self.current_seed = seed
+                return np.zeros(12, dtype=np.float32), {}
+
+            def step(self, action):
+                return (
+                    np.zeros(12, dtype=np.float32),
+                    0.0,
+                    True,
+                    False,
+                    {
+                        'success': self.current_seed == 102,
+                        'episode_length': 60,
+                    },
+                )
+
+        class ValidationAgent:
+            def __init__(self):
+                self.exploration_flags = []
+
+            def select_action(self, state, explore=True):
+                self.exploration_flags.append(explore)
+                return 0
+
+        env = ValidationEnv()
+        agent = ValidationAgent()
+        result = evaluate_greedy_policy(agent, env, episodes=2, seed=101)
+
+        self.assertEqual(env.seeds, [101, 102])
+        self.assertEqual(agent.exploration_flags, [False, False])
+        self.assertEqual(result['successes'], 1)
+        self.assertEqual(result['success_rate'], 0.5)
+        self.assertEqual(result['average_completion_time_seconds'], 1.0)
+
+    def test_only_qualifying_improved_validation_replaces_best_policy(self):
+        baseline = {
+            'successes': 8,
+            'success_rate': 0.8,
+            'average_completion_time_seconds': 4.0,
+        }
+        self.assertFalse(should_save_validated_policy(baseline, None, 0.9))
+
+        improved = {
+            'successes': 9,
+            'success_rate': 0.9,
+            'average_completion_time_seconds': 4.5,
+        }
+        self.assertTrue(should_save_validated_policy(improved, None, 0.9))
+        self.assertFalse(
+            should_save_validated_policy(improved, improved, 0.9)
+        )
+        faster_tie = dict(improved, average_completion_time_seconds=4.0)
+        self.assertTrue(
+            should_save_validated_policy(faster_tie, improved, 0.9)
+        )
+        no_success = dict(improved, successes=0, success_rate=0.0)
+        self.assertFalse(should_save_validated_policy(no_success, None, 0.0))
 
 
 class GeneticAlgorithmCompatibilityTests(unittest.TestCase):
