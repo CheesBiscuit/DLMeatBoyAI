@@ -164,7 +164,7 @@ def should_save_validated_policy(validation, best_validation, minimum_success_ra
     )
 
 
-def save_training_plot(statistics_rows, path):
+def save_training_plot(statistics_rows, path, exploration_label='Epsilon'):
     import matplotlib
 
     matplotlib.use('Agg')
@@ -208,7 +208,7 @@ def save_training_plot(statistics_rows, path):
     axes[4].plot(moving_episodes, moving_deaths)
     axes[4].set_title(f'Average deaths ({window}-episode window)')
     axes[5].plot(episodes, epsilons)
-    axes[5].set_title('Epsilon')
+    axes[5].set_title(exploration_label)
     axes[6].plot(episodes, losses)
     axes[6].set_title('Average training loss')
     axes[7].scatter(

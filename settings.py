@@ -1,7 +1,7 @@
 import pygame
 from level_data import lvls
 # Control
-lvl = 2
+lvl = 1
 train = True
 get_nn_inputs = True
 max_alive_time = 3

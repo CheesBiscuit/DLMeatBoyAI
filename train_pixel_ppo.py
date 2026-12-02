@@ -1,0 +1,492 @@
+import argparse
+import statistics
+from dataclasses import replace
+from pathlib import Path
+
+from dependency_manager import ensure_dependencies
+
+ensure_dependencies('gymnasium', 'matplotlib', 'numpy', 'pygame', 'torch')
+
+import torch
+
+from pixel_dqn import FRAME_SIZE, OBSERVATION_MODE, PixelFrameStack
+from pixel_ppo import PixelPPOAgent, PixelPPOConfig, PixelRolloutBuffer
+from smb_env import SMBEnv
+from train_dqn import (
+    read_statistics,
+    save_training_plot,
+    training_output_paths,
+    write_episode,
+    write_statistics,
+)
+
+
+def evaluate_greedy_policy(agent, env, episodes, seed):
+    successful_completion_times = []
+    successes = 0
+    for episode_index in range(episodes):
+        env.reset(seed=seed + episode_index)
+        stack = PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
+        state = stack.frames.copy()
+        terminated = False
+        truncated = False
+        info = {}
+        while not (terminated or truncated):
+            action, _, _ = agent.act(state, deterministic=True)
+            _, _, terminated, truncated, info = env.step(action)
+            state = stack.append(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
+        if info['success']:
+            successes += 1
+            successful_completion_times.append(
+                info['episode_length'] / env.metadata['render_fps']
+            )
+    return {
+        'episodes': episodes,
+        'successes': successes,
+        'success_rate': successes / episodes,
+        'average_completion_time_seconds': (
+            statistics.fmean(successful_completion_times)
+            if successful_completion_times
+            else None
+        ),
+    }
+
+
+def should_save_validated_policy(validation, best_validation, minimum_success_rate):
+    if (
+        validation['successes'] == 0
+        or validation['success_rate'] < minimum_success_rate
+    ):
+        return False
+    if best_validation is None:
+        return True
+    if validation['success_rate'] != best_validation['success_rate']:
+        return validation['success_rate'] > best_validation['success_rate']
+    average_time = validation['average_completion_time_seconds']
+    best_average_time = best_validation.get('average_completion_time_seconds')
+    return (
+        average_time is not None
+        and (best_average_time is None or average_time < best_average_time)
+    )
+
+
+def load_existing_best_validation(path, config):
+    if not path.exists():
+        return None
+    checkpoint = torch.load(path, map_location='cpu')
+    saved_config = checkpoint.get('config', {})
+    if (
+        checkpoint.get('model_type') != 'pixel_ppo'
+        or checkpoint.get('checkpoint_type') != 'policy'
+        or checkpoint.get('observation_mode') != OBSERVATION_MODE
+        or saved_config.get('level', config.level) != config.level
+        or saved_config.get('max_episode_steps', config.max_episode_steps)
+        != config.max_episode_steps
+        or saved_config.get('reward_scale', config.reward_scale)
+        != config.reward_scale
+        or saved_config.get(
+            'completion_speed_bonus', config.completion_speed_bonus
+        )
+        != config.completion_speed_bonus
+    ):
+        return None
+    validation = checkpoint.get('validation')
+    if not validation or 'success_rate' not in validation:
+        return None
+    return validation
+
+
+def parse_args():
+    defaults = PixelPPOConfig()
+    parser = argparse.ArgumentParser(
+        description='Train a pixel-based PPO policy from stacked game frames.'
+    )
+    parser.add_argument('--level', type=int, default=defaults.level)
+    parser.add_argument('--episodes', type=int, default=defaults.episodes)
+    parser.add_argument(
+        '--max-episode-steps', type=int, default=defaults.max_episode_steps
+    )
+    parser.add_argument('--resume', nargs='?', const='auto', default=None)
+    parser.add_argument('--render', action='store_true')
+    parser.add_argument('--seed', type=int, default=defaults.seed)
+    parser.add_argument('--num-agents', type=int, default=1)
+    parser.add_argument('--rollout-steps', type=int, default=defaults.rollout_steps)
+    parser.add_argument('--ppo-epochs', type=int, default=defaults.ppo_epochs)
+    parser.add_argument('--minibatch-size', type=int, default=defaults.minibatch_size)
+    parser.add_argument('--learning-rate', type=float, default=defaults.learning_rate)
+    parser.add_argument('--clip-epsilon', type=float, default=defaults.clip_epsilon)
+    parser.add_argument('--gae-lambda', type=float, default=defaults.gae_lambda)
+    parser.add_argument(
+        '--value-loss-coefficient',
+        type=float,
+        default=defaults.value_loss_coefficient,
+    )
+    parser.add_argument(
+        '--entropy-coefficient',
+        type=float,
+        default=defaults.entropy_coefficient,
+    )
+    parser.add_argument(
+        '--completion-speed-bonus',
+        type=float,
+        default=defaults.completion_speed_bonus,
+    )
+    parser.add_argument('--validation-interval', type=int, default=100)
+    parser.add_argument('--validation-episodes', type=int, default=10)
+    parser.add_argument(
+        '--minimum-validation-success-rate', type=float, default=0.9
+    )
+    parser.add_argument(
+        '--device',
+        choices=('auto', 'cpu', 'cuda'),
+        default='auto',
+    )
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+    if args.num_agents <= 0:
+        raise ValueError("--num-agents must be positive")
+    if args.validation_interval <= 0 or args.validation_episodes <= 0:
+        raise ValueError("validation interval and episode count must be positive")
+    if not 0.0 <= args.minimum_validation_success_rate <= 1.0:
+        raise ValueError("minimum-validation-success-rate must be between 0 and 1")
+    config = replace(
+        PixelPPOConfig(),
+        level=args.level,
+        episodes=args.episodes,
+        max_episode_steps=args.max_episode_steps,
+        seed=args.seed,
+        rollout_steps=args.rollout_steps,
+        ppo_epochs=args.ppo_epochs,
+        minibatch_size=args.minibatch_size,
+        learning_rate=args.learning_rate,
+        clip_epsilon=args.clip_epsilon,
+        gae_lambda=args.gae_lambda,
+        value_loss_coefficient=args.value_loss_coefficient,
+        entropy_coefficient=args.entropy_coefficient,
+        completion_speed_bonus=args.completion_speed_bonus,
+        checkpoint_dir='checkpoints/pixel_ppo',
+        log_dir='logs/pixel_ppo',
+    )
+    run_dir, checkpoint_path = training_output_paths(config, args.resume)
+    resume_path = (
+        checkpoint_path if args.resume == 'auto' else Path(args.resume)
+    ) if args.resume is not None else None
+    if resume_path is not None and resume_path.name == 'best.pt':
+        raise ValueError("best.pt is for evaluation; resume training from latest.pt.")
+    best_checkpoint_path = checkpoint_path.with_name('best.pt')
+    csv_path = run_dir / 'episodes.csv'
+    plot_path = run_dir / 'training_metrics.png'
+
+    envs = []
+    validation_env = None
+    agent = None
+    statistics_rows = []
+    completed_episode = 0
+    best_validation = None
+    render_window_closed = False
+    try:
+        for index in range(args.num_agents):
+            envs.append(
+                SMBEnv(
+                    level=config.level,
+                    render_mode='human' if args.render and index == 0 else None,
+                    max_episode_steps=config.max_episode_steps,
+                    config=config,
+                )
+            )
+        validation_env = SMBEnv(
+            level=config.level,
+            max_episode_steps=config.max_episode_steps,
+            config=config,
+        )
+        agent = PixelPPOAgent(
+            action_count=envs[0].action_space.n,
+            config=config,
+            device=None if args.device == 'auto' else args.device,
+        )
+        best_validation = load_existing_best_validation(
+            best_checkpoint_path, config
+        )
+        if resume_path is not None:
+            checkpoint = agent.load_checkpoint(resume_path)
+            completed_episode = int(checkpoint['episode'])
+            statistics_rows = (
+                read_statistics(csv_path)
+                if csv_path.exists()
+                else checkpoint.get('training_stats', [])
+            )
+            statistics_rows = [
+                row for row in statistics_rows
+                if int(row['episode']) <= completed_episode
+            ]
+            write_statistics(csv_path, statistics_rows)
+        else:
+            write_statistics(csv_path, statistics_rows)
+
+        print(
+            f"Training pixel PPO on level {config.level} with "
+            f"{args.num_agents} parallel agents using {agent.device}; "
+            f"latest: {checkpoint_path}"
+        )
+        stream_episode_counts = [0] * args.num_agents
+        states = []
+        stacks = []
+        initial_target_distances = []
+        episode_rewards = [0.0] * args.num_agents
+        for index, env in enumerate(envs):
+            _, reset_info = env.reset(seed=config.seed + index)
+            stack = PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
+            stacks.append(stack)
+            states.append(stack.frames.copy())
+            initial_target_distances.append(
+                reset_info['distance_remaining_to_target']
+            )
+
+        while completed_episode < config.episodes and not render_window_closed:
+            rollout = PixelRolloutBuffer(args.num_agents)
+            last_transition_indices = [None] * args.num_agents
+            pending_episode_stats = []
+
+            for _ in range(config.rollout_steps):
+                for index, env in enumerate(envs):
+                    if completed_episode >= config.episodes:
+                        break
+                    state = states[index]
+                    action, log_probability, value = agent.act(state)
+                    previous_index = last_transition_indices[index]
+                    if previous_index is not None:
+                        previous = rollout.streams[index][previous_index]
+                        if not previous['done']:
+                            rollout.set_next_value(index, previous_index, value)
+
+                    _, reward, terminated, truncated, info = env.step(action)
+                    next_state = stacks[index].append(
+                        env.get_frame((FRAME_SIZE, FRAME_SIZE))
+                    )
+                    truncated_value = (
+                        agent.value(next_state)
+                        if truncated and not terminated
+                        else None
+                    )
+                    transition_index = rollout.add(
+                        index,
+                        state,
+                        action,
+                        log_probability,
+                        value,
+                        reward,
+                        terminated,
+                        truncated,
+                        next_value=truncated_value,
+                    )
+                    last_transition_indices[index] = transition_index
+                    agent.environment_steps += 1
+                    states[index] = next_state
+                    episode_rewards[index] += reward
+
+                    if args.render and index == 0:
+                        env.render()
+                        if env.closed:
+                            render_window_closed = True
+
+                    if not (terminated or truncated):
+                        if render_window_closed:
+                            break
+                        continue
+
+                    distance_improvement = (
+                        initial_target_distances[index]
+                        - info['distance_remaining_to_target']
+                    ) / max(1.0, initial_target_distances[index])
+                    episode_made_progress = bool(
+                        info['success']
+                        or info['checkpoints_reached'] > 0
+                        or distance_improvement
+                        >= config.epsilon_progress_distance_fraction
+                    )
+                    completed_episode += 1
+                    pending_episode_stats.append(
+                        {
+                            'episode': completed_episode,
+                            'episode_reward': episode_rewards[index],
+                            'episode_length': info['episode_length'],
+                            'completion_time_seconds': (
+                                info['episode_length'] / env.metadata['render_fps']
+                                if info['success']
+                                else None
+                            ),
+                            'success': int(info['success']),
+                            'checkpoints_reached': info['checkpoints_reached'],
+                            'deaths': info['deaths'],
+                            'final_goal_reached': int(info['final_goal_reached']),
+                            'environment_steps': info['environment_steps'],
+                            'distance_travelled_towards_checkpoints':
+                                info['distance_travelled_towards_checkpoints'],
+                            'distance_remaining_to_target':
+                                info['distance_remaining_to_target'],
+                            'checkpoint_rewards_accumulated':
+                                info['checkpoint_rewards_accumulated'],
+                            'distance_rewards_accumulated':
+                                info['distance_rewards_accumulated'],
+                            'death_penalties_accumulated':
+                                info['death_penalties_accumulated'],
+                            'final_completion_reward_accumulated':
+                                info['final_completion_reward_accumulated'],
+                            'completion_speed_reward_accumulated':
+                                info['completion_speed_reward_accumulated'],
+                            'epsilon': 0.0,
+                            'average_loss': 0.0,
+                            'minimum_distance_to_goal':
+                                info['minimum_distance_to_goal'],
+                            'progress': int(episode_made_progress),
+                        }
+                    )
+                    episode_rewards[index] = 0.0
+                    if completed_episode < config.episodes:
+                        stream_episode_counts[index] += 1
+                        seed = (
+                            config.seed + index
+                            + stream_episode_counts[index] * args.num_agents
+                        )
+                        _, reset_info = env.reset(seed=seed)
+                        stacks[index] = PixelFrameStack(
+                            env.get_frame((FRAME_SIZE, FRAME_SIZE))
+                        )
+                        states[index] = stacks[index].frames.copy()
+                        initial_target_distances[index] = (
+                            reset_info['distance_remaining_to_target']
+                        )
+                    if render_window_closed:
+                        break
+                if render_window_closed or completed_episode >= config.episodes:
+                    break
+
+            for index in range(args.num_agents):
+                if last_transition_indices[index] is not None:
+                    last_transition = rollout.streams[index][
+                        last_transition_indices[index]
+                    ]
+                    if not last_transition['done']:
+                        rollout.finish_stream(index, agent.value(states[index]))
+
+            update_metrics = agent.update(rollout) if len(rollout) else None
+            for episode_stats in pending_episode_stats:
+                episode_stats['average_loss'] = (
+                    update_metrics['loss'] if update_metrics else 0.0
+                )
+                statistics_rows.append(episode_stats)
+                write_episode(csv_path, episode_stats)
+                completion_time = episode_stats['completion_time_seconds']
+                completion_time_text = (
+                    f'{completion_time:.2f}s'
+                    if completion_time is not None
+                    else 'n/a'
+                )
+                print(
+                    f"Episode {episode_stats['episode']}/{config.episodes} | "
+                    f"reward {episode_stats['episode_reward']:.2f} | "
+                    f"steps {episode_stats['episode_length']} | "
+                    f"time {completion_time_text} | "
+                    f"success {bool(episode_stats['success'])} | "
+                    f"progress {bool(episode_stats['progress'])} | "
+                    f"update loss "
+                    f"{episode_stats['average_loss']:.4f}"
+                )
+
+            if any(
+                row['episode'] % config.checkpoint_interval == 0
+                for row in pending_episode_stats
+            ):
+                agent.save_checkpoint(
+                    checkpoint_path, completed_episode, statistics_rows
+                )
+
+            should_validate = (
+                completed_episode > 0
+                and (
+                    any(
+                        row['episode'] % args.validation_interval == 0
+                        for row in pending_episode_stats
+                    )
+                    or completed_episode == config.episodes
+                )
+            )
+            if should_validate:
+                validation = evaluate_greedy_policy(
+                    agent,
+                    validation_env,
+                    args.validation_episodes,
+                    config.seed + 1_000_000,
+                )
+                average_time = validation['average_completion_time_seconds']
+                average_time_text = (
+                    f'{average_time:.2f}s'
+                    if average_time is not None
+                    else 'n/a'
+                )
+                print(
+                    f"Greedy validation @ episode {completed_episode}: "
+                    f"{validation['successes']}/{validation['episodes']} "
+                    f"({validation['success_rate']:.1%}), "
+                    f"average completion {average_time_text}"
+                )
+                if should_save_validated_policy(
+                    validation,
+                    best_validation,
+                    args.minimum_validation_success_rate,
+                ):
+                    validation_metadata = dict(
+                        validation,
+                        minimum_success_rate=(
+                            args.minimum_validation_success_rate
+                        ),
+                    )
+                    agent.save_policy_checkpoint(
+                        best_checkpoint_path,
+                        completed_episode,
+                        validation_metadata,
+                    )
+                    best_validation = validation
+                    print(f"Validated policy saved to {best_checkpoint_path}")
+
+        agent.save_checkpoint(checkpoint_path, completed_episode, statistics_rows)
+        if render_window_closed:
+            print(
+                f"\nRender window closed; checkpoint saved to "
+                f"{checkpoint_path} at episode {completed_episode}"
+            )
+    except KeyboardInterrupt:
+        if agent is not None:
+            agent.save_checkpoint(checkpoint_path, completed_episode, statistics_rows)
+        print(f"\nInterrupted; checkpoint saved to {checkpoint_path}")
+    finally:
+        for env in envs:
+            env.close()
+        if validation_env is not None:
+            validation_env.close()
+
+    save_training_plot(
+        statistics_rows,
+        plot_path,
+        exploration_label='Epsilon (not used by PPO)',
+    )
+    if best_validation is None:
+        print(
+            "No policy met the greedy validation threshold; latest.pt is not "
+            "validated for simulation."
+        )
+    else:
+        print(
+            f"Best validated policy: {best_checkpoint_path} "
+            f"({best_validation['successes']}/{best_validation['episodes']} "
+            f"greedy successes)"
+        )
+    print(f"Statistics: {csv_path}")
+    print(f"Graphs: {plot_path}")
+
+
+if __name__ == '__main__':
+    main()

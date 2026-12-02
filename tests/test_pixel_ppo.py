@@ -1,0 +1,88 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
+
+import numpy as np
+import torch
+
+from pixel_dqn import OBSERVATION_SHAPE
+from pixel_ppo import PixelPPOAgent, PixelPPOConfig, PixelRolloutBuffer
+
+
+class PixelPPOTests(unittest.TestCase):
+    def test_rollout_bootstraps_truncation_and_separates_streams(self):
+        config = PixelPPOConfig(gamma=1.0, gae_lambda=1.0)
+        rollout = PixelRolloutBuffer(stream_count=2)
+        observation = np.zeros(OBSERVATION_SHAPE, dtype=np.uint8)
+        rollout.add(
+            0, observation, 0, 0.0, 0.0, 1.0,
+            terminated=False, truncated=True, next_value=5.0,
+        )
+        rollout.add(
+            1, observation, 0, 0.0, 0.0, 2.0,
+            terminated=True, truncated=False,
+        )
+
+        *_, returns = rollout.get_training_batch(config, torch.device('cpu'))
+
+        torch.testing.assert_close(returns, torch.tensor([6.0, 2.0]))
+
+    def test_gae_does_not_cross_terminated_episodes_in_one_stream(self):
+        config = PixelPPOConfig(gamma=1.0, gae_lambda=1.0)
+        rollout = PixelRolloutBuffer(stream_count=1)
+        observation = np.zeros(OBSERVATION_SHAPE, dtype=np.uint8)
+        first_transition = rollout.add(
+            0, observation, 0, 0.0, 1.0, 1.0,
+            terminated=False, truncated=False,
+        )
+        rollout.set_next_value(0, first_transition, 2.0)
+        rollout.add(
+            0, observation, 0, 0.0, 2.0, 1.0,
+            terminated=True, truncated=False,
+        )
+
+        *_, returns = rollout.get_training_batch(config, torch.device('cpu'))
+
+        torch.testing.assert_close(returns, torch.tensor([2.0, 1.0]))
+
+    def test_update_and_checkpoint_round_trip(self):
+        config = PixelPPOConfig(
+            episodes=1,
+            max_episode_steps=2,
+            rollout_steps=2,
+            ppo_epochs=1,
+            minibatch_size=2,
+        )
+        agent = PixelPPOAgent(action_count=2, config=config, device='cpu')
+        rollout = PixelRolloutBuffer(stream_count=1)
+        observation = np.zeros(OBSERVATION_SHAPE, dtype=np.uint8)
+        for _ in range(2):
+            action, log_probability, value = agent.act(observation)
+            rollout.add(
+                0, observation, action, log_probability, value, 1.0,
+                terminated=True, truncated=False,
+            )
+        metrics = agent.update(rollout)
+        self.assertTrue(np.isfinite(metrics['loss']))
+        self.assertGreater(agent.training_steps, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint_path = Path(directory) / 'latest.pt'
+            agent.save_checkpoint(checkpoint_path, episode=1)
+            restored = PixelPPOAgent(
+                action_count=2, config=config, device='cpu'
+            )
+            checkpoint = restored.load_checkpoint(checkpoint_path)
+            self.assertEqual(checkpoint['episode'], 1)
+            self.assertEqual(restored.training_steps, agent.training_steps)
+            for expected, actual in zip(
+                agent.network.parameters(), restored.network.parameters()
+            ):
+                torch.testing.assert_close(actual, expected)
+
+
+if __name__ == '__main__':
+    unittest.main()

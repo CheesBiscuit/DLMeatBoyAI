@@ -188,3 +188,20 @@ py -3 evaluate_pixel_dqn.py --level 2 --episodes 5 --device cuda
 Pixel evaluation is greedy by default. To introduce controlled action
 randomness and see alternative routes, pass an exploration probability, for
 example `--epsilon 0.1`.
+
+Train a separate pixel-input PPO model with the same level, checkpoint,
+statistics, validation, and rendering workflow:
+
+```powershell
+py -3 train_pixel_ppo.py --level 2 --num-agents 4
+py -3 train_pixel_ppo.py --level 2 --resume
+py -3 evaluate_pixel_ppo.py --level 2 --episodes 5
+```
+
+PPO stores independent rollouts per parallel environment, uses generalized
+advantage estimation, and updates a clipped actor-critic policy. Its
+checkpoints and logs are kept separate from DQN under
+`checkpoints/pixel_ppo/` and `logs/pixel_ppo/`; `latest.pt` resumes training
+and a greedily validated `best.pt` is used for simulation when available.
+Tune rollout length and PPO updates with `--rollout-steps`, `--ppo-epochs`,
+`--minibatch-size`, `--learning-rate`, `--clip-epsilon`, and `--gae-lambda`.
