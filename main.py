@@ -1,8 +1,19 @@
-import pygame
+import os
 import time
 import sys
+
+from dependency_manager import ensure_dependencies
+
+ensure_dependencies('numpy', 'pygame', 'scipy')
+
+import pygame
+
 from settings import *
 from level import Level
+
+# os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
+for i in range(1, 9):
+    os.makedirs(f'./output/level_{i}', exist_ok=True)
 
 # Pygame setup
 pygame.init()
