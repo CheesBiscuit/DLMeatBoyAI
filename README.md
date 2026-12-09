@@ -205,6 +205,16 @@ checkpoints and logs are kept separate from DQN under
 and a greedily validated `best.pt` is used for simulation when available.
 Tune rollout length and PPO updates with `--rollout-steps`, `--ppo-epochs`,
 `--minibatch-size`, `--learning-rate`, `--clip-epsilon`, and `--gae-lambda`.
+PPO also monitors the approximate KL divergence from the rollout policy and
+stops the remaining update epochs when it exceeds `--target-kl` (default
+`0.03`). The update reports approximate KL, clip fraction, and whether the
+safeguard stopped early. Set `--target-kl 0` to disable this safeguard.
+When resuming, the trainer restores the checkpoint's PPO and environment
+configuration by default; only options explicitly supplied on the command line
+override those saved values. The optimizer learning rate is synchronized with
+the resolved configuration.
+Pixel observations preserve the original game-frame aspect ratio: the scene is
+scaled to fit inside 84-by-84 and letterboxed rather than stretched.
 To run a measured training budget, set `--max-environment-steps`; the cap counts
 all environment steps across agents and includes steps already taken by a
 resumed checkpoint. For example, start with 100,000 total steps, then extend the
