@@ -11,9 +11,23 @@ import torch
 from pixel_dqn import OBSERVATION_SHAPE
 from pixel_ppo import PixelPPOAgent, PixelPPOConfig, PixelRolloutBuffer
 from train_pixel_ppo import has_reached_environment_step_limit
+from smb_env import SMBEnv
 
 
 class PixelPPOTests(unittest.TestCase):
+    def test_frame_resize_preserves_aspect_ratio_with_padding(self):
+        env = SMBEnv(level=2)
+        try:
+            frame = env.get_frame((84, 84))
+            self.assertEqual(frame.shape, (84, 84, 3))
+            self.assertEqual(frame.dtype, np.uint8)
+            # The source surface is 700x468. Contain-fit into 84x84
+            # yields 84x56 with 14-pixel top and bottom letterboxing.
+            self.assertTrue(np.all(frame[:14] == 0))
+            self.assertTrue(np.all(frame[70:] == 0))
+        finally:
+            env.close()
+
     def test_environment_step_limit_is_optional_and_inclusive(self):
         self.assertFalse(has_reached_environment_step_limit(100, None))
         self.assertFalse(has_reached_environment_step_limit(99, 100))
