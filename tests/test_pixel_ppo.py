@@ -10,7 +10,10 @@ import torch
 
 from pixel_dqn import OBSERVATION_SHAPE
 from pixel_ppo import PixelPPOAgent, PixelPPOConfig, PixelRolloutBuffer
-from train_pixel_ppo import has_reached_environment_step_limit
+from train_pixel_ppo import (
+    find_latest_resume_checkpoint,
+    has_reached_environment_step_limit,
+)
 from smb_env import SMBEnv
 
 
@@ -27,6 +30,32 @@ class PixelPPOTests(unittest.TestCase):
             self.assertTrue(np.all(frame[70:] == 0))
         finally:
             env.close()
+
+    def test_auto_resume_finds_newest_run_and_can_filter_level(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_run = root / 'level_2' / 'run_old' / 'latest.pt'
+            new_run = root / 'level_2' / 'run_new' / 'latest.pt'
+            other_level = root / 'level_1' / 'latest.pt'
+            for path in (old_run, new_run, other_level):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'checkpoint')
+            os.utime(old_run, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(new_run, ns=(3_000_000_000, 3_000_000_000))
+            os.utime(other_level, ns=(2_000_000_000, 2_000_000_000))
+
+            self.assertEqual(
+                find_latest_resume_checkpoint(root, level=2),
+                new_run,
+            )
+            self.assertEqual(
+                find_latest_resume_checkpoint(root),
+                new_run,
+            )
+
+    def test_auto_resume_returns_none_when_no_checkpoint_exists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNone(find_latest_resume_checkpoint(directory))
 
     def test_environment_step_limit_is_optional_and_inclusive(self):
         self.assertFalse(has_reached_environment_step_limit(100, None))
