@@ -25,6 +25,22 @@ def has_reached_environment_step_limit(environment_steps, maximum_steps):
     return maximum_steps is not None and environment_steps >= maximum_steps
 
 
+def find_latest_resume_checkpoint(checkpoint_dir, level=None):
+    checkpoint_root = Path(checkpoint_dir)
+    pattern = (
+        f'level_{level}/**/latest.pt'
+        if level is not None
+        else 'level_*/**/latest.pt'
+    )
+    candidates = [
+        path for path in checkpoint_root.glob(pattern)
+        if path.is_file()
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda path: path.stat().st_mtime_ns)
+
+
 def evaluate_greedy_policy(agent, env, episodes, seed):
     successful_completion_times = []
     successes = 0
@@ -156,18 +172,29 @@ def main():
         raise ValueError("max-environment-steps must be positive")
     if not 0.0 <= args.minimum_validation_success_rate <= 1.0:
         raise ValueError("minimum-validation-success-rate must be between 0 and 1")
+    resume_path = None
     resume_checkpoint = None
-    if args.resume is not None:
+    if args.resume == 'auto':
         defaults = PixelPPOConfig()
-        candidate = (
-            Path(defaults.checkpoint_dir)
-            / f'level_{args.level if args.level is not None else defaults.level}'
-            / 'latest.pt'
-            if args.resume == 'auto'
-            else Path(args.resume)
+        resume_path = find_latest_resume_checkpoint(
+            defaults.checkpoint_dir,
+            level=args.level,
         )
-        if candidate.exists():
-            resume_checkpoint = torch.load(candidate, map_location='cpu')
+        if resume_path is None:
+            level_text = f' for level {args.level}' if args.level is not None else ''
+            raise FileNotFoundError(
+                f'No pixel PPO latest.pt checkpoint was found{level_text} '
+                f'under {defaults.checkpoint_dir}.'
+            )
+    elif args.resume is not None:
+        resume_path = Path(args.resume)
+        if not resume_path.is_file():
+            raise FileNotFoundError(
+                f'PPO resume checkpoint does not exist: {resume_path}'
+            )
+    if resume_path is not None:
+        resume_checkpoint = torch.load(resume_path, map_location='cpu')
+
     saved_config = (
         resume_checkpoint.get('config', {})
         if resume_checkpoint is not None
@@ -203,10 +230,10 @@ def main():
     )
     if args.target_kl == 0:
         config = replace(config, target_kl=None)
-    run_dir, checkpoint_path = training_output_paths(config, args.resume)
-    resume_path = (
-        checkpoint_path if args.resume == 'auto' else Path(args.resume)
-    ) if args.resume is not None else None
+    run_dir, checkpoint_path = training_output_paths(
+        config,
+        str(resume_path) if resume_path is not None else None,
+    )
     if resume_path is not None and resume_path.name == 'best.pt':
         raise ValueError("best.pt is for evaluation; resume training from latest.pt.")
     best_checkpoint_path = checkpoint_path.with_name('best.pt')
