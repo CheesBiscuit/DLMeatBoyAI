@@ -201,6 +201,8 @@ def main():
         checkpoint_dir='checkpoints/pixel_ppo',
         log_dir='logs/pixel_ppo',
     )
+    if args.target_kl == 0:
+        config = replace(config, target_kl=None)
     run_dir, checkpoint_path = training_output_paths(config, args.resume)
     resume_path = (
         checkpoint_path if args.resume == 'auto' else Path(args.resume)
