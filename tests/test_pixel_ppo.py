@@ -10,9 +10,16 @@ import torch
 
 from pixel_dqn import OBSERVATION_SHAPE
 from pixel_ppo import PixelPPOAgent, PixelPPOConfig, PixelRolloutBuffer
+from train_pixel_ppo import has_reached_environment_step_limit
 
 
 class PixelPPOTests(unittest.TestCase):
+    def test_environment_step_limit_is_optional_and_inclusive(self):
+        self.assertFalse(has_reached_environment_step_limit(100, None))
+        self.assertFalse(has_reached_environment_step_limit(99, 100))
+        self.assertTrue(has_reached_environment_step_limit(100, 100))
+        self.assertTrue(has_reached_environment_step_limit(101, 100))
+
     def test_rollout_bootstraps_truncation_and_separates_streams(self):
         config = PixelPPOConfig(gamma=1.0, gae_lambda=1.0)
         rollout = PixelRolloutBuffer(stream_count=2)
@@ -82,6 +89,20 @@ class PixelPPOTests(unittest.TestCase):
                 agent.network.parameters(), restored.network.parameters()
             ):
                 torch.testing.assert_close(actual, expected)
+
+    def test_checkpoint_rejects_a_different_level(self):
+        config = PixelPPOConfig(level=1)
+        agent = PixelPPOAgent(action_count=2, config=config, device='cpu')
+        other_level_agent = PixelPPOAgent(
+            action_count=2,
+            config=PixelPPOConfig(level=2),
+            device='cpu',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint_path = Path(directory) / 'latest.pt'
+            agent.save_checkpoint(checkpoint_path, episode=1)
+            with self.assertRaisesRegex(ValueError, 'does not match configured level'):
+                other_level_agent.load_checkpoint(checkpoint_path)
 
 
 if __name__ == '__main__':

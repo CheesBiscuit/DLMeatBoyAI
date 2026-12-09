@@ -396,6 +396,12 @@ class PixelPPOAgent:
         if checkpoint['action_count'] != self.action_count:
             raise ValueError("Checkpoint action count does not match the environment")
         saved_config = checkpoint.get('config', {})
+        saved_level = saved_config.get('level')
+        if saved_level is not None and saved_level != self.config.level:
+            raise ValueError(
+                f"Checkpoint level ({saved_level}) does not match configured "
+                f"level ({self.config.level})."
+            )
         for key in ('reward_scale', 'completion_speed_bonus'):
             saved_value = saved_config.get(key)
             current_value = getattr(self.config, key)

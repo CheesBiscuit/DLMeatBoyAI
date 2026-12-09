@@ -205,3 +205,21 @@ checkpoints and logs are kept separate from DQN under
 and a greedily validated `best.pt` is used for simulation when available.
 Tune rollout length and PPO updates with `--rollout-steps`, `--ppo-epochs`,
 `--minibatch-size`, `--learning-rate`, `--clip-epsilon`, and `--gae-lambda`.
+To run a measured training budget, set `--max-environment-steps`; the cap counts
+all environment steps across agents and includes steps already taken by a
+resumed checkpoint. For example, start with 100,000 total steps, then extend the
+same run to 200,000 if validation and progress metrics are improving:
+
+```powershell
+py -3 train_pixel_ppo.py --level 2 --max-environment-steps 100000
+py -3 train_pixel_ppo.py --level 2 --resume checkpoints/pixel_ppo/level_2/run_YYYYMMDD_HHMMSS/latest.pt --max-environment-steps 200000
+```
+
+Replace the example run directory with the checkpoint path printed when the
+first training command starts.
+
+The trainer runs greedy validation every 100 completed episodes (10 episodes by
+default) and also validates when the step cap is reached. Compare success rate,
+checkpoint progress, and target distance across validations; if these stay flat
+for several checks, stop and adjust training rather than extending the budget
+without evidence of improvement.

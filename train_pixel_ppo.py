@@ -21,6 +21,10 @@ from train_dqn import (
 )
 
 
+def has_reached_environment_step_limit(environment_steps, maximum_steps):
+    return maximum_steps is not None and environment_steps >= maximum_steps
+
+
 def evaluate_greedy_policy(agent, env, episodes, seed):
     successful_completion_times = []
     successes = 0
@@ -134,6 +138,12 @@ def parse_args():
     parser.add_argument('--validation-interval', type=int, default=100)
     parser.add_argument('--validation-episodes', type=int, default=10)
     parser.add_argument(
+        '--max-environment-steps',
+        type=int,
+        default=None,
+        help='Stop after this total number of environment steps, including resumed steps.',
+    )
+    parser.add_argument(
         '--minimum-validation-success-rate', type=float, default=0.9
     )
     parser.add_argument(
@@ -150,6 +160,8 @@ def main():
         raise ValueError("--num-agents must be positive")
     if args.validation_interval <= 0 or args.validation_episodes <= 0:
         raise ValueError("validation interval and episode count must be positive")
+    if args.max_environment_steps is not None and args.max_environment_steps <= 0:
+        raise ValueError("max-environment-steps must be positive")
     if not 0.0 <= args.minimum_validation_success_rate <= 1.0:
         raise ValueError("minimum-validation-success-rate must be between 0 and 1")
     config = replace(
@@ -230,6 +242,11 @@ def main():
             f"Training pixel PPO on level {config.level} with "
             f"{args.num_agents} parallel agents using {agent.device}; "
             f"latest: {checkpoint_path}"
+            + (
+                f"; environment-step limit: {args.max_environment_steps}"
+                if args.max_environment_steps is not None
+                else ''
+            )
         )
         stream_episode_counts = [0] * args.num_agents
         states = []
@@ -245,14 +262,26 @@ def main():
                 reset_info['distance_remaining_to_target']
             )
 
-        while completed_episode < config.episodes and not render_window_closed:
+        while (
+            completed_episode < config.episodes
+            and not render_window_closed
+            and not has_reached_environment_step_limit(
+                agent.environment_steps, args.max_environment_steps
+            )
+        ):
             rollout = PixelRolloutBuffer(args.num_agents)
             last_transition_indices = [None] * args.num_agents
             pending_episode_stats = []
 
             for _ in range(config.rollout_steps):
                 for index, env in enumerate(envs):
-                    if completed_episode >= config.episodes:
+                    if (
+                        completed_episode >= config.episodes
+                        or has_reached_environment_step_limit(
+                            agent.environment_steps,
+                            args.max_environment_steps,
+                        )
+                    ):
                         break
                     state = states[index]
                     action, log_probability, value = agent.act(state)
@@ -361,7 +390,13 @@ def main():
                         )
                     if render_window_closed:
                         break
-                if render_window_closed or completed_episode >= config.episodes:
+                if (
+                    render_window_closed
+                    or completed_episode >= config.episodes
+                    or has_reached_environment_step_limit(
+                        agent.environment_steps, args.max_environment_steps
+                    )
+                ):
                     break
 
             for index in range(args.num_agents):
@@ -405,13 +440,13 @@ def main():
                 )
 
             should_validate = (
-                completed_episode > 0
-                and (
-                    any(
-                        row['episode'] % args.validation_interval == 0
-                        for row in pending_episode_stats
-                    )
-                    or completed_episode == config.episodes
+                any(
+                    row['episode'] % args.validation_interval == 0
+                    for row in pending_episode_stats
+                )
+                or completed_episode == config.episodes
+                or has_reached_environment_step_limit(
+                    agent.environment_steps, args.max_environment_steps
                 )
             )
             if should_validate:
@@ -453,7 +488,15 @@ def main():
                     print(f"Validated policy saved to {best_checkpoint_path}")
 
         agent.save_checkpoint(checkpoint_path, completed_episode, statistics_rows)
-        if render_window_closed:
+        if has_reached_environment_step_limit(
+            agent.environment_steps, args.max_environment_steps
+        ):
+            print(
+                f"\nEnvironment-step limit reached at "
+                f"{agent.environment_steps}; checkpoint saved to "
+                f"{checkpoint_path} at episode {completed_episode}"
+            )
+        elif render_window_closed:
             print(
                 f"\nRender window closed; checkpoint saved to "
                 f"{checkpoint_path} at episode {completed_episode}"
