@@ -74,6 +74,10 @@ class PixelPPOTests(unittest.TestCase):
             )
         metrics = agent.update(rollout)
         self.assertTrue(np.isfinite(metrics['loss']))
+        self.assertTrue(np.isfinite(metrics['approximate_kl']))
+        self.assertGreaterEqual(metrics['clip_fraction'], 0.0)
+        self.assertLessEqual(metrics['clip_fraction'], 1.0)
+        self.assertGreaterEqual(metrics['epochs_completed'], 1)
         self.assertGreater(agent.training_steps, 0)
 
         with tempfile.TemporaryDirectory() as directory:
@@ -89,6 +93,34 @@ class PixelPPOTests(unittest.TestCase):
                 agent.network.parameters(), restored.network.parameters()
             ):
                 torch.testing.assert_close(actual, expected)
+
+    def test_checkpoint_restores_saved_ppo_configuration(self):
+        config = PixelPPOConfig(
+            rollout_steps=256,
+            ppo_epochs=6,
+            minibatch_size=32,
+            learning_rate=0.0003,
+            entropy_coefficient=0.02,
+            target_kl=0.015,
+        )
+        agent = PixelPPOAgent(action_count=2, config=config, device='cpu')
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint_path = Path(directory) / 'latest.pt'
+            agent.save_checkpoint(checkpoint_path, episode=1)
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
+            restored = PixelPPOAgent(
+                action_count=2,
+                config=PixelPPOConfig(**checkpoint['config']),
+                device='cpu',
+            )
+            restored.load_checkpoint(checkpoint_path)
+            self.assertEqual(restored.config.rollout_steps, 256)
+            self.assertEqual(restored.config.ppo_epochs, 6)
+            self.assertEqual(restored.config.entropy_coefficient, 0.02)
+            self.assertEqual(restored.config.target_kl, 0.015)
+            self.assertAlmostEqual(
+                restored.optimizer.param_groups[0]['lr'], 0.0003
+            )
 
     def test_checkpoint_rejects_a_different_level(self):
         config = PixelPPOConfig(level=1)
