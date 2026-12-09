@@ -8,9 +8,44 @@ os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 import numpy as np
 import torch
 
-from pixel_dqn import OBSERVATION_SHAPE
-from pixel_ppo import PixelPPOAgent, PixelPPOConfig, PixelRolloutBuffer
+from pixel_dqn import OBSERVATION_SHAPE, PixelQNetwork
+from pixel_cnn import PixelCNNEncoder
+from pixel_ppo import (
+    PixelActorCritic,
+    PixelPPOAgent,
+    PixelPPOConfig,
+    PixelRolloutBuffer,
+)
+from pixel_ppo_evaluation import evaluate_policy
 from train_pixel_ppo import has_reached_environment_step_limit
+
+
+class FakeEvaluationEnv:
+    metadata = {'render_fps': 60}
+
+    def __init__(self):
+        self.seeds = []
+
+    def reset(self, seed):
+        self.seeds.append(seed)
+
+    def get_frame(self, size):
+        return np.zeros((size[0], size[1], 3), dtype=np.uint8)
+
+    def step(self, action):
+        return None, 2.0, True, False, {
+            'episode_length': 3,
+            'success': True,
+        }
+
+
+class FakeEvaluationAgent:
+    def __init__(self):
+        self.deterministic_modes = []
+
+    def act(self, state, deterministic):
+        self.deterministic_modes.append(deterministic)
+        return 0, 0.0, 0.0
 
 
 class PixelPPOTests(unittest.TestCase):
@@ -90,6 +125,31 @@ class PixelPPOTests(unittest.TestCase):
             ):
                 torch.testing.assert_close(actual, expected)
 
+    def test_update_stops_when_policy_exceeds_target_kl(self):
+        config = PixelPPOConfig(
+            episodes=1,
+            max_episode_steps=2,
+            rollout_steps=8,
+            ppo_epochs=4,
+            minibatch_size=1,
+            target_kl=1e-12,
+        )
+        agent = PixelPPOAgent(action_count=2, config=config, device='cpu')
+        rollout = PixelRolloutBuffer(stream_count=1)
+        observation = np.zeros(OBSERVATION_SHAPE, dtype=np.uint8)
+        for reward in range(8):
+            action, log_probability, value = agent.act(observation)
+            rollout.add(
+                0, observation, action, log_probability, value, float(reward),
+                terminated=True, truncated=False,
+            )
+
+        metrics = agent.update(rollout)
+
+        self.assertTrue(metrics['early_stopped'])
+        self.assertLess(agent.training_steps, config.ppo_epochs * 8)
+        self.assertGreaterEqual(metrics['approx_kl'], 0.0)
+
     def test_checkpoint_rejects_a_different_level(self):
         config = PixelPPOConfig(level=1)
         agent = PixelPPOAgent(action_count=2, config=config, device='cpu')
@@ -103,6 +163,117 @@ class PixelPPOTests(unittest.TestCase):
             agent.save_checkpoint(checkpoint_path, episode=1)
             with self.assertRaisesRegex(ValueError, 'does not match configured level'):
                 other_level_agent.load_checkpoint(checkpoint_path)
+
+    def test_inference_checkpoint_loads_across_levels_but_resume_does_not(self):
+        source = PixelPPOAgent(
+            action_count=2,
+            config=PixelPPOConfig(level=1),
+            device='cpu',
+        )
+        target = PixelPPOAgent(
+            action_count=2,
+            config=PixelPPOConfig(level=2),
+            device='cpu',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint_path = Path(directory) / 'latest.pt'
+            source.save_checkpoint(checkpoint_path, episode=1)
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
+
+            target.load_inference_checkpoint(checkpoint)
+            with self.assertRaisesRegex(ValueError, 'does not match configured level'):
+                target.load_checkpoint(checkpoint_path)
+            policy_path = Path(directory) / 'best_sampled.pt'
+            source.save_policy_checkpoint(
+                policy_path,
+                episode=1,
+                validation_metrics={'policy_mode': 'sampled'},
+            )
+            target.load_policy_checkpoint(
+                torch.load(policy_path, map_location='cpu')
+            )
+            for expected, actual in zip(
+                source.network.parameters(), target.network.parameters()
+            ):
+                torch.testing.assert_close(actual, expected)
+
+    def test_pixel_dqn_cnn_initializes_ppo_policy(self):
+        teacher = PixelQNetwork(action_count=6)
+        checkpoint = {
+            'model_type': 'pixel_dqn',
+            'checkpoint_type': 'policy',
+            'color_mode': 'rgb',
+            'observation_mode': 'semantic_rgb_mask_v1',
+            'online_network': teacher.state_dict(),
+            'episode': 600,
+            'config': {'level': 1},
+            'action_count': 6,
+        }
+        agent = PixelPPOAgent(
+            action_count=6,
+            config=PixelPPOConfig(level=1),
+            device='cpu',
+        )
+
+        transfer = agent.initialize_from_dqn_checkpoint(checkpoint)
+
+        self.assertEqual(transfer['episode'], 600)
+        self.assertEqual(transfer['level'], 1)
+        torch.testing.assert_close(
+            agent.network.features[0].weight,
+            teacher.features[0].weight,
+        )
+        torch.testing.assert_close(
+            agent.network.shared[0].weight,
+            teacher.head[0].weight,
+        )
+        torch.testing.assert_close(
+            agent.network.policy_head.weight,
+            teacher.head[2].weight,
+        )
+        torch.testing.assert_close(
+            agent.network.value_head.weight,
+            torch.zeros_like(agent.network.value_head.weight),
+        )
+
+    def test_dqn_and_ppo_use_the_same_checkpoint_compatible_encoder(self):
+        dqn = PixelQNetwork(action_count=6)
+        ppo = PixelActorCritic(action_count=6)
+
+        self.assertIsInstance(dqn.features, PixelCNNEncoder)
+        self.assertIsInstance(ppo.features, PixelCNNEncoder)
+        self.assertEqual(
+            list(dqn.features.state_dict()),
+            list(ppo.features.state_dict()),
+        )
+        self.assertEqual(
+            tuple(dqn(torch.zeros(1, *OBSERVATION_SHAPE)).shape),
+            (1, 6),
+        )
+        logits, values = ppo(torch.zeros(1, *OBSERVATION_SHAPE))
+        self.assertEqual(tuple(logits.shape), (1, 6))
+        self.assertEqual(tuple(values.shape), (1,))
+
+    def test_sampled_validation_is_reproducible_without_advancing_training_rng(self):
+        agent = FakeEvaluationAgent()
+        env = FakeEvaluationEnv()
+        rng_state = torch.get_rng_state()
+
+        result = evaluate_policy(
+            agent,
+            env,
+            episodes=2,
+            seed=123,
+            deterministic=False,
+        )
+
+        torch.testing.assert_close(torch.get_rng_state(), rng_state)
+        self.assertEqual(env.seeds, [123, 124])
+        self.assertEqual(agent.deterministic_modes, [False, False])
+        self.assertEqual(result['successes'], 2)
+        self.assertEqual(result['success_rate'], 1.0)
+        self.assertEqual(result['average_reward'], 2.0)
+        self.assertEqual(result['average_completion_time_seconds'], 0.05)
 
 
 if __name__ == '__main__':

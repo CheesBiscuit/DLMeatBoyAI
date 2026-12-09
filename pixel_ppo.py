@@ -9,7 +9,7 @@ from torch.distributions import Categorical
 
 from checkpoint_utils import replace_with_retry
 from dqn_config import DQNConfig
-from pixel_dqn import OBSERVATION_MODE, OBSERVATION_SHAPE
+from pixel_cnn import OBSERVATION_MODE, OBSERVATION_SHAPE, PixelCNNEncoder
 
 
 @dataclass
@@ -19,6 +19,7 @@ class PixelPPOConfig(DQNConfig):
     minibatch_size: int = 64
     clip_epsilon: float = 0.2
     gae_lambda: float = 0.95
+    target_kl: float = 0.02
     value_loss_coefficient: float = 0.5
     entropy_coefficient: float = 0.01
 
@@ -32,6 +33,8 @@ class PixelPPOConfig(DQNConfig):
             raise ValueError("clip_epsilon must be between 0 and 1")
         if not 0 <= self.gae_lambda <= 1:
             raise ValueError("gae_lambda must be between 0 and 1")
+        if self.target_kl <= 0:
+            raise ValueError("target_kl must be positive")
         if self.value_loss_coefficient < 0 or self.entropy_coefficient < 0:
             raise ValueError("PPO loss coefficients must be non-negative")
 
@@ -39,37 +42,15 @@ class PixelPPOConfig(DQNConfig):
 class PixelActorCritic(nn.Module):
     def __init__(self, action_count):
         super().__init__()
-        self.features = nn.Sequential(
-            nn.Conv2d(OBSERVATION_SHAPE[0] * OBSERVATION_SHAPE[1], 32, 8, 4),
-            nn.ReLU(),
-            nn.Conv2d(32, 64, 4, 2),
-            nn.ReLU(),
-            nn.Conv2d(64, 64, 3, 1),
-            nn.ReLU(),
-            nn.Flatten(),
-        )
+        self.features = PixelCNNEncoder()
         self.shared = nn.Sequential(
-            nn.Linear(64 * 7 * 7, 512),
+            nn.Linear(PixelCNNEncoder.output_size, 512),
             nn.ReLU(),
         )
         self.policy_head = nn.Linear(512, action_count)
         self.value_head = nn.Linear(512, 1)
 
     def forward(self, observations):
-        if (
-            observations.ndim != len(OBSERVATION_SHAPE) + 1
-            or tuple(observations.shape[1:]) != OBSERVATION_SHAPE
-        ):
-            raise ValueError(
-                f"Observations must have shape (batch, {OBSERVATION_SHAPE})"
-            )
-        batch_size = observations.shape[0]
-        observations = observations.float().div(255.0).reshape(
-            batch_size,
-            OBSERVATION_SHAPE[0] * OBSERVATION_SHAPE[1],
-            OBSERVATION_SHAPE[2],
-            OBSERVATION_SHAPE[3],
-        )
         features = self.shared(self.features(observations))
         return self.policy_head(features), self.value_head(features).squeeze(1)
 
@@ -265,6 +246,7 @@ class PixelPPOAgent:
         ) = rollout.get_training_batch(self.config, self.device)
         count = len(actions)
         metrics = []
+        early_stopped = False
         for _ in range(self.config.ppo_epochs):
             indices = torch.randperm(count, device=self.device)
             for start in range(0, count, self.config.minibatch_size):
@@ -274,9 +256,15 @@ class PixelPPOAgent:
                 new_log_probabilities = distribution.log_prob(
                     actions[batch_indices]
                 )
-                ratio = torch.exp(
-                    new_log_probabilities - old_log_probabilities[batch_indices]
+                log_ratio = (
+                    new_log_probabilities
+                    - old_log_probabilities[batch_indices]
                 )
+                ratio = torch.exp(log_ratio)
+                approximate_kl = ((ratio - 1.0) - log_ratio).mean()
+                if approximate_kl.item() > self.config.target_kl:
+                    early_stopped = True
+                    break
                 batch_advantages = advantages[batch_indices]
                 unclipped = ratio * batch_advantages
                 clipped = torch.clamp(
@@ -306,14 +294,26 @@ class PixelPPOAgent:
                         float(policy_loss.item()),
                         float(value_loss.item()),
                         float(entropy.item()),
+                        float(approximate_kl.item()),
+                        float(
+                            (
+                                torch.abs(ratio - 1.0)
+                                > self.config.clip_epsilon
+                            ).float().mean().item()
+                        ),
                     )
                 )
+            if early_stopped:
+                break
         self.training_steps += len(metrics)
         return {
             'loss': float(np.mean([metric[0] for metric in metrics])),
             'policy_loss': float(np.mean([metric[1] for metric in metrics])),
             'value_loss': float(np.mean([metric[2] for metric in metrics])),
             'entropy': float(np.mean([metric[3] for metric in metrics])),
+            'approx_kl': float(np.mean([metric[4] for metric in metrics])),
+            'clip_fraction': float(np.mean([metric[5] for metric in metrics])),
+            'early_stopped': early_stopped,
         }
 
     def save_checkpoint(self, path, episode, training_stats=None):
@@ -350,6 +350,67 @@ class PixelPPOAgent:
         }
         self._save_atomically(path, checkpoint)
 
+    def initialize_from_dqn_checkpoint(self, checkpoint):
+        if self.environment_steps or self.training_steps:
+            raise RuntimeError(
+                "DQN initialization is only allowed before PPO training starts"
+            )
+        if (
+            checkpoint.get('model_type') != 'pixel_dqn'
+            or checkpoint.get('checkpoint_type') != 'policy'
+        ):
+            raise ValueError(
+                "Initialization requires a compact pixel-DQN policy checkpoint"
+            )
+        if checkpoint.get('color_mode') != 'rgb':
+            raise ValueError("Pixel-DQN teacher checkpoint is not RGB")
+        source_mode = checkpoint.get('observation_mode')
+        if source_mode not in ('semantic_rgb_mask_v1', OBSERVATION_MODE):
+            raise ValueError(
+                "Pixel-DQN teacher uses an unsupported observation format"
+            )
+        if checkpoint.get('action_count') != self.action_count:
+            raise ValueError(
+                "Pixel-DQN teacher action count does not match the PPO agent"
+            )
+
+        source = checkpoint['online_network']
+        parameter_map = {
+            'features.0.weight': 'features.0.weight',
+            'features.0.bias': 'features.0.bias',
+            'features.2.weight': 'features.2.weight',
+            'features.2.bias': 'features.2.bias',
+            'features.4.weight': 'features.4.weight',
+            'features.4.bias': 'features.4.bias',
+            'head.0.weight': 'shared.0.weight',
+            'head.0.bias': 'shared.0.bias',
+            'head.2.weight': 'policy_head.weight',
+            'head.2.bias': 'policy_head.bias',
+        }
+        target = self.network.state_dict()
+        for source_name, target_name in parameter_map.items():
+            source_tensor = source.get(source_name)
+            if (
+                source_tensor is None
+                or source_tensor.shape != target[target_name].shape
+            ):
+                raise ValueError(
+                    f"Pixel-DQN teacher parameter {source_name} is incompatible"
+                )
+            target[target_name] = source_tensor.to(
+                device=target[target_name].device,
+                dtype=target[target_name].dtype,
+            )
+        self.network.load_state_dict(target)
+        with torch.no_grad():
+            self.network.value_head.weight.zero_()
+            self.network.value_head.bias.zero_()
+        return {
+            'episode': int(checkpoint.get('episode', 0)),
+            'level': checkpoint.get('config', {}).get('level'),
+            'observation_mode': source_mode,
+        }
+
     @staticmethod
     def _save_atomically(path, checkpoint):
         temp_path = None
@@ -368,7 +429,14 @@ class PixelPPOAgent:
                 temp_path.unlink()
 
     def load_policy_checkpoint(self, checkpoint):
-        self._validate_checkpoint(checkpoint)
+        if checkpoint.get('checkpoint_type') != 'policy':
+            raise ValueError("Checkpoint is not an inference-only PPO policy")
+        self._validate_checkpoint(checkpoint, validate_level=False)
+        self.network.load_state_dict(checkpoint['network'])
+        return checkpoint
+
+    def load_inference_checkpoint(self, checkpoint):
+        self._validate_checkpoint(checkpoint, validate_level=False)
         self.network.load_state_dict(checkpoint['network'])
         return checkpoint
 
@@ -386,7 +454,7 @@ class PixelPPOAgent:
         self.training_steps = int(checkpoint.get('training_steps', 0))
         return checkpoint
 
-    def _validate_checkpoint(self, checkpoint):
+    def _validate_checkpoint(self, checkpoint, validate_level=True):
         if checkpoint.get('model_type') != 'pixel_ppo':
             raise ValueError("Checkpoint is not a pixel-based PPO model")
         if checkpoint.get('color_mode') != 'rgb':
@@ -397,7 +465,11 @@ class PixelPPOAgent:
             raise ValueError("Checkpoint action count does not match the environment")
         saved_config = checkpoint.get('config', {})
         saved_level = saved_config.get('level')
-        if saved_level is not None and saved_level != self.config.level:
+        if (
+            validate_level
+            and saved_level is not None
+            and saved_level != self.config.level
+        ):
             raise ValueError(
                 f"Checkpoint level ({saved_level}) does not match configured "
                 f"level ({self.config.level})."

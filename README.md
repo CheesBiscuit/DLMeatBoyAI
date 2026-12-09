@@ -195,16 +195,37 @@ statistics, validation, and rendering workflow:
 ```powershell
 py -3 train_pixel_ppo.py --level 2 --num-agents 4
 py -3 train_pixel_ppo.py --level 2 --resume
+py -3 train_pixel_ppo.py --level 1 --initialize-from-dqn checkpoints/pixel_dqn/level_1/run_YYYYMMDD_HHMMSS/best.pt
 py -3 evaluate_pixel_ppo.py --level 2 --episodes 5
+py -3 evaluate_pixel_ppo.py --checkpoint checkpoints/pixel_ppo/level_1/run_YYYYMMDD_HHMMSS/best_sampled.pt --levels 1 2 3 --episodes 10
 ```
 
 PPO stores independent rollouts per parallel environment, uses generalized
 advantage estimation, and updates a clipped actor-critic policy. Its
 checkpoints and logs are kept separate from DQN under
 `checkpoints/pixel_ppo/` and `logs/pixel_ppo/`; `latest.pt` resumes training
-and a greedily validated `best.pt` is used for simulation when available.
+while `best.pt` and `best_sampled.pt` contain the best greedily validated and
+sampled policies, respectively. Validation results are recorded in each run's
+`validation.csv`.
+Pixel-DQN and pixel-PPO use the same CNN encoder implementation; only their
+algorithm-specific output heads and update procedures differ.
+To initialize PPO from a validated pixel-DQN `best.pt`, use
+`--initialize-from-dqn`. Matching CNN layers and the DQN action-value head are
+copied into PPO's visual encoder and policy head; the critic starts at zero
+value. This starts a fresh PPO run and cannot be combined with `--resume`.
+Older DQN policies using `semantic_rgb_mask_v1` can initialize the current
+mask version, but PPO will fine-tune those transferred weights.
+The evaluator tests both sampled and greedy actions by default, records results
+in `logs/pixel_ppo/evaluation_results.csv`, and accepts `--levels` to evaluate a
+checkpoint on held-out levels without changing its training level. Use
+`--policy-mode sampled` or `--policy-mode greedy` to select one behavior, and
+`--render` to view episodes instead of running headless.
 Tune rollout length and PPO updates with `--rollout-steps`, `--ppo-epochs`,
-`--minibatch-size`, `--learning-rate`, `--clip-epsilon`, and `--gae-lambda`.
+`--minibatch-size`, `--learning-rate`, `--clip-epsilon`, `--gae-lambda`, and
+`--gamma`.
+PPO updates also stop early when approximate KL divergence from the rollout
+policy exceeds `--target-kl` (default `0.02`), limiting overly large policy
+updates.
 To run a measured training budget, set `--max-environment-steps`; the cap counts
 all environment steps across agents and includes steps already taken by a
 resumed checkpoint. For example, start with 100,000 total steps, then extend the
@@ -218,8 +239,8 @@ py -3 train_pixel_ppo.py --level 2 --resume checkpoints/pixel_ppo/level_2/run_YY
 Replace the example run directory with the checkpoint path printed when the
 first training command starts.
 
-The trainer runs greedy validation every 100 completed episodes (10 episodes by
-default) and also validates when the step cap is reached. Compare success rate,
-checkpoint progress, and target distance across validations; if these stay flat
+The trainer runs sampled and greedy validation every 100 completed episodes
+(10 episodes by default) and also validates when the step cap is reached.
+Compare success rate and completion time across validations; if these stay flat
 for several checks, stop and adjust training rather than extending the budget
 without evidence of improvement.

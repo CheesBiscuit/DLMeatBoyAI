@@ -1,5 +1,4 @@
 import argparse
-import statistics
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,6 +10,7 @@ import torch
 
 from pixel_dqn import FRAME_SIZE, OBSERVATION_MODE, PixelFrameStack
 from pixel_ppo import PixelPPOAgent, PixelPPOConfig, PixelRolloutBuffer
+from pixel_ppo_evaluation import evaluate_policy, write_validation_result
 from smb_env import SMBEnv
 from train_dqn import (
     read_statistics,
@@ -23,37 +23,6 @@ from train_dqn import (
 
 def has_reached_environment_step_limit(environment_steps, maximum_steps):
     return maximum_steps is not None and environment_steps >= maximum_steps
-
-
-def evaluate_greedy_policy(agent, env, episodes, seed):
-    successful_completion_times = []
-    successes = 0
-    for episode_index in range(episodes):
-        env.reset(seed=seed + episode_index)
-        stack = PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
-        state = stack.frames.copy()
-        terminated = False
-        truncated = False
-        info = {}
-        while not (terminated or truncated):
-            action, _, _ = agent.act(state, deterministic=True)
-            _, _, terminated, truncated, info = env.step(action)
-            state = stack.append(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
-        if info['success']:
-            successes += 1
-            successful_completion_times.append(
-                info['episode_length'] / env.metadata['render_fps']
-            )
-    return {
-        'episodes': episodes,
-        'successes': successes,
-        'success_rate': successes / episodes,
-        'average_completion_time_seconds': (
-            statistics.fmean(successful_completion_times)
-            if successful_completion_times
-            else None
-        ),
-    }
 
 
 def should_save_validated_policy(validation, best_validation, minimum_success_rate):
@@ -111,15 +80,23 @@ def parse_args():
         '--max-episode-steps', type=int, default=defaults.max_episode_steps
     )
     parser.add_argument('--resume', nargs='?', const='auto', default=None)
+    parser.add_argument(
+        '--initialize-from-dqn',
+        type=Path,
+        default=None,
+        help='Initialize the PPO CNN and policy head from a validated pixel-DQN best.pt.',
+    )
     parser.add_argument('--render', action='store_true')
     parser.add_argument('--seed', type=int, default=defaults.seed)
     parser.add_argument('--num-agents', type=int, default=1)
+    parser.add_argument('--gamma', type=float, default=defaults.gamma)
     parser.add_argument('--rollout-steps', type=int, default=defaults.rollout_steps)
     parser.add_argument('--ppo-epochs', type=int, default=defaults.ppo_epochs)
     parser.add_argument('--minibatch-size', type=int, default=defaults.minibatch_size)
     parser.add_argument('--learning-rate', type=float, default=defaults.learning_rate)
     parser.add_argument('--clip-epsilon', type=float, default=defaults.clip_epsilon)
     parser.add_argument('--gae-lambda', type=float, default=defaults.gae_lambda)
+    parser.add_argument('--target-kl', type=float, default=defaults.target_kl)
     parser.add_argument(
         '--value-loss-coefficient',
         type=float,
@@ -162,6 +139,8 @@ def main():
         raise ValueError("validation interval and episode count must be positive")
     if args.max_environment_steps is not None and args.max_environment_steps <= 0:
         raise ValueError("max-environment-steps must be positive")
+    if args.resume is not None and args.initialize_from_dqn is not None:
+        raise ValueError("--initialize-from-dqn cannot be combined with --resume")
     if not 0.0 <= args.minimum_validation_success_rate <= 1.0:
         raise ValueError("minimum-validation-success-rate must be between 0 and 1")
     config = replace(
@@ -170,12 +149,14 @@ def main():
         episodes=args.episodes,
         max_episode_steps=args.max_episode_steps,
         seed=args.seed,
+        gamma=args.gamma,
         rollout_steps=args.rollout_steps,
         ppo_epochs=args.ppo_epochs,
         minibatch_size=args.minibatch_size,
         learning_rate=args.learning_rate,
         clip_epsilon=args.clip_epsilon,
         gae_lambda=args.gae_lambda,
+        target_kl=args.target_kl,
         value_loss_coefficient=args.value_loss_coefficient,
         entropy_coefficient=args.entropy_coefficient,
         completion_speed_bonus=args.completion_speed_bonus,
@@ -189,7 +170,9 @@ def main():
     if resume_path is not None and resume_path.name == 'best.pt':
         raise ValueError("best.pt is for evaluation; resume training from latest.pt.")
     best_checkpoint_path = checkpoint_path.with_name('best.pt')
+    best_sampled_checkpoint_path = checkpoint_path.with_name('best_sampled.pt')
     csv_path = run_dir / 'episodes.csv'
+    validation_csv_path = run_dir / 'validation.csv'
     plot_path = run_dir / 'training_metrics.png'
 
     envs = []
@@ -198,6 +181,7 @@ def main():
     statistics_rows = []
     completed_episode = 0
     best_validation = None
+    best_sampled_validation = None
     render_window_closed = False
     try:
         for index in range(args.num_agents):
@@ -222,6 +206,9 @@ def main():
         best_validation = load_existing_best_validation(
             best_checkpoint_path, config
         )
+        best_sampled_validation = load_existing_best_validation(
+            best_sampled_checkpoint_path, config
+        )
         if resume_path is not None:
             checkpoint = agent.load_checkpoint(resume_path)
             completed_episode = int(checkpoint['episode'])
@@ -237,6 +224,22 @@ def main():
             write_statistics(csv_path, statistics_rows)
         else:
             write_statistics(csv_path, statistics_rows)
+            if args.initialize_from_dqn is not None:
+                teacher = torch.load(
+                    args.initialize_from_dqn,
+                    map_location='cpu',
+                )
+                transfer = agent.initialize_from_dqn_checkpoint(teacher)
+                mode_note = (
+                    " with an observation-mask version change; PPO will fine-tune it"
+                    if transfer['observation_mode'] != OBSERVATION_MODE
+                    else ''
+                )
+                print(
+                    f"Initialized PPO from pixel-DQN level "
+                    f"{transfer['level']} episode {transfer['episode']}"
+                    f"{mode_note}."
+                )
 
         print(
             f"Training pixel PPO on level {config.level} with "
@@ -450,42 +453,71 @@ def main():
                 )
             )
             if should_validate:
-                validation = evaluate_greedy_policy(
-                    agent,
-                    validation_env,
-                    args.validation_episodes,
-                    config.seed + 1_000_000,
-                )
-                average_time = validation['average_completion_time_seconds']
-                average_time_text = (
-                    f'{average_time:.2f}s'
-                    if average_time is not None
-                    else 'n/a'
-                )
-                print(
-                    f"Greedy validation @ episode {completed_episode}: "
-                    f"{validation['successes']}/{validation['episodes']} "
-                    f"({validation['success_rate']:.1%}), "
-                    f"average completion {average_time_text}"
-                )
-                if should_save_validated_policy(
-                    validation,
-                    best_validation,
-                    args.minimum_validation_success_rate,
+                for mode, deterministic in (
+                    ('greedy', True),
+                    ('sampled', False),
                 ):
-                    validation_metadata = dict(
+                    validation = evaluate_policy(
+                        agent,
+                        validation_env,
+                        args.validation_episodes,
+                        config.seed + 1_000_000,
+                        deterministic,
+                    )
+                    validation_result = dict(
                         validation,
-                        minimum_success_rate=(
-                            args.minimum_validation_success_rate
-                        ),
+                        episode=completed_episode,
+                        environment_steps=agent.environment_steps,
+                        policy_mode=mode,
                     )
-                    agent.save_policy_checkpoint(
-                        best_checkpoint_path,
-                        completed_episode,
-                        validation_metadata,
+                    write_validation_result(
+                        validation_csv_path,
+                        validation_result,
                     )
-                    best_validation = validation
-                    print(f"Validated policy saved to {best_checkpoint_path}")
+                    average_time = validation['average_completion_time_seconds']
+                    average_time_text = (
+                        f'{average_time:.2f}s'
+                        if average_time is not None
+                        else 'n/a'
+                    )
+                    print(
+                        f"{mode.capitalize()} validation @ episode "
+                        f"{completed_episode}: "
+                        f"{validation['successes']}/{validation['episodes']} "
+                        f"({validation['success_rate']:.1%}), "
+                        f"average completion {average_time_text}"
+                    )
+                    previous_best = (
+                        best_validation
+                        if deterministic
+                        else best_sampled_validation
+                    )
+                    if should_save_validated_policy(
+                        validation,
+                        previous_best,
+                        args.minimum_validation_success_rate,
+                    ):
+                        validation_metadata = dict(
+                            validation_result,
+                            minimum_success_rate=(
+                                args.minimum_validation_success_rate
+                            ),
+                        )
+                        policy_path = (
+                            best_checkpoint_path
+                            if deterministic
+                            else best_sampled_checkpoint_path
+                        )
+                        agent.save_policy_checkpoint(
+                            policy_path,
+                            completed_episode,
+                            validation_metadata,
+                        )
+                        if deterministic:
+                            best_validation = validation
+                        else:
+                            best_sampled_validation = validation
+                        print(f"Validated policy saved to {policy_path}")
 
         agent.save_checkpoint(checkpoint_path, completed_episode, statistics_rows)
         if has_reached_environment_step_limit(
@@ -517,17 +549,23 @@ def main():
         exploration_label='Epsilon (not used by PPO)',
     )
     if best_validation is None:
-        print(
-            "No policy met the greedy validation threshold; latest.pt is not "
-            "validated for simulation."
-        )
+        print("No greedy policy met the validation threshold.")
     else:
         print(
-            f"Best validated policy: {best_checkpoint_path} "
+            f"Best greedy policy: {best_checkpoint_path} "
             f"({best_validation['successes']}/{best_validation['episodes']} "
-            f"greedy successes)"
+            f"successes)"
+        )
+    if best_sampled_validation is None:
+        print("No sampled policy met the validation threshold.")
+    else:
+        print(
+            f"Best sampled policy: {best_sampled_checkpoint_path} "
+            f"({best_sampled_validation['successes']}/"
+            f"{best_sampled_validation['episodes']} successes)"
         )
     print(f"Statistics: {csv_path}")
+    print(f"Validation history: {validation_csv_path}")
     print(f"Graphs: {plot_path}")
 
 
