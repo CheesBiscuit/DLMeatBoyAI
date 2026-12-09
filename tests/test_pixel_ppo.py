@@ -18,6 +18,7 @@ from pixel_ppo import (
 )
 from pixel_ppo_evaluation import evaluate_policy
 from train_pixel_ppo import has_reached_environment_step_limit
+from smb_env import SMBEnv
 
 
 class FakeEvaluationEnv:
@@ -49,6 +50,19 @@ class FakeEvaluationAgent:
 
 
 class PixelPPOTests(unittest.TestCase):
+    def test_frame_resize_preserves_aspect_ratio_with_padding(self):
+        env = SMBEnv(level=2)
+        try:
+            frame = env.get_frame((84, 84))
+            self.assertEqual(frame.shape, (84, 84, 3))
+            self.assertEqual(frame.dtype, np.uint8)
+            # The source surface is 700x468. Contain-fit into 84x84
+            # yields 84x56 with 14-pixel top and bottom letterboxing.
+            self.assertTrue(np.all(frame[:14] == 0))
+            self.assertTrue(np.all(frame[70:] == 0))
+        finally:
+            env.close()
+
     def test_environment_step_limit_is_optional_and_inclusive(self):
         self.assertFalse(has_reached_environment_step_limit(100, None))
         self.assertFalse(has_reached_environment_step_limit(99, 100))
@@ -109,6 +123,10 @@ class PixelPPOTests(unittest.TestCase):
             )
         metrics = agent.update(rollout)
         self.assertTrue(np.isfinite(metrics['loss']))
+        self.assertTrue(np.isfinite(metrics['approximate_kl']))
+        self.assertGreaterEqual(metrics['clip_fraction'], 0.0)
+        self.assertLessEqual(metrics['clip_fraction'], 1.0)
+        self.assertGreaterEqual(metrics['epochs_completed'], 1)
         self.assertGreater(agent.training_steps, 0)
 
         with tempfile.TemporaryDirectory() as directory:
@@ -146,9 +164,37 @@ class PixelPPOTests(unittest.TestCase):
 
         metrics = agent.update(rollout)
 
-        self.assertTrue(metrics['early_stopped'])
+        self.assertTrue(metrics['kl_early_stopped'])
         self.assertLess(agent.training_steps, config.ppo_epochs * 8)
-        self.assertGreaterEqual(metrics['approx_kl'], 0.0)
+        self.assertGreaterEqual(metrics['approximate_kl'], 0.0)
+
+    def test_checkpoint_restores_saved_ppo_configuration(self):
+        config = PixelPPOConfig(
+            rollout_steps=256,
+            ppo_epochs=6,
+            minibatch_size=32,
+            learning_rate=0.0003,
+            entropy_coefficient=0.02,
+            target_kl=0.015,
+        )
+        agent = PixelPPOAgent(action_count=2, config=config, device='cpu')
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint_path = Path(directory) / 'latest.pt'
+            agent.save_checkpoint(checkpoint_path, episode=1)
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
+            restored = PixelPPOAgent(
+                action_count=2,
+                config=PixelPPOConfig(**checkpoint['config']),
+                device='cpu',
+            )
+            restored.load_checkpoint(checkpoint_path)
+            self.assertEqual(restored.config.rollout_steps, 256)
+            self.assertEqual(restored.config.ppo_epochs, 6)
+            self.assertEqual(restored.config.entropy_coefficient, 0.02)
+            self.assertEqual(restored.config.target_kl, 0.015)
+            self.assertAlmostEqual(
+                restored.optimizer.param_groups[0]['lr'], 0.0003
+            )
 
     def test_checkpoint_rejects_a_different_level(self):
         config = PixelPPOConfig(level=1)

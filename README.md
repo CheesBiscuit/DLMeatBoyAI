@@ -221,11 +221,18 @@ checkpoint on held-out levels without changing its training level. Use
 `--policy-mode sampled` or `--policy-mode greedy` to select one behavior, and
 `--render` to view episodes instead of running headless.
 Tune rollout length and PPO updates with `--rollout-steps`, `--ppo-epochs`,
-`--minibatch-size`, `--learning-rate`, `--clip-epsilon`, `--gae-lambda`, and
+`--minibatch-size`, `--learning-rate`, `--clip-epsilon`,
+`--value-loss-coefficient`, `--entropy-coefficient`, `--gae-lambda`, and
 `--gamma`.
-PPO updates also stop early when approximate KL divergence from the rollout
-policy exceeds `--target-kl` (default `0.02`), limiting overly large policy
-updates.
+PPO also monitors the approximate KL divergence from the rollout policy and
+stops the remaining update epochs when it exceeds `--target-kl` (default
+`0.02`). Set `--target-kl 0` to disable this safeguard.
+When resuming, the trainer restores the checkpoint's PPO and environment
+configuration by default; only options explicitly supplied on the command line
+override those saved values. The optimizer learning rate is synchronized with
+the resolved configuration.
+Pixel observations preserve the original game-frame aspect ratio: the scene is
+scaled to fit inside 84-by-84 and letterboxed rather than stretched.
 To run a measured training budget, set `--max-environment-steps`; the cap counts
 all environment steps across agents and includes steps already taken by a
 resumed checkpoint. For example, start with 100,000 total steps, then extend the

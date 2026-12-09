@@ -382,8 +382,25 @@ class SMBEnv(gym.Env):
             raise ValueError("Frame size must contain two positive integers")
 
         self._draw_masked_scene()
-        scaled_surface = pygame.transform.scale(self._surface, size)
-        rgb = pygame.surfarray.array3d(scaled_surface).transpose(1, 0, 2)
+        target_width, target_height = size
+        source_width, source_height = self._surface.get_size()
+        scale = min(
+            target_width / source_width,
+            target_height / source_height,
+        )
+        scaled_size = (
+            max(1, round(source_width * scale)),
+            max(1, round(source_height * scale)),
+        )
+        scaled_surface = pygame.transform.scale(self._surface, scaled_size)
+        frame_surface = pygame.Surface(size)
+        frame_surface.fill(MASK_BACKGROUND)
+        offset = (
+            (target_width - scaled_size[0]) // 2,
+            (target_height - scaled_size[1]) // 2,
+        )
+        frame_surface.blit(scaled_surface, offset)
+        rgb = pygame.surfarray.array3d(frame_surface).transpose(1, 0, 2)
         return rgb.copy()
 
     def _draw_masked_scene(self):

@@ -19,9 +19,9 @@ class PixelPPOConfig(DQNConfig):
     minibatch_size: int = 64
     clip_epsilon: float = 0.2
     gae_lambda: float = 0.95
-    target_kl: float = 0.02
     value_loss_coefficient: float = 0.5
     entropy_coefficient: float = 0.01
+    target_kl: float | None = 0.02
 
     def __post_init__(self):
         super().__post_init__()
@@ -33,10 +33,10 @@ class PixelPPOConfig(DQNConfig):
             raise ValueError("clip_epsilon must be between 0 and 1")
         if not 0 <= self.gae_lambda <= 1:
             raise ValueError("gae_lambda must be between 0 and 1")
-        if self.target_kl <= 0:
-            raise ValueError("target_kl must be positive")
         if self.value_loss_coefficient < 0 or self.entropy_coefficient < 0:
             raise ValueError("PPO loss coefficients must be non-negative")
+        if self.target_kl is not None and self.target_kl <= 0:
+            raise ValueError("target_kl must be positive or None")
 
 
 class PixelActorCritic(nn.Module):
@@ -246,9 +246,13 @@ class PixelPPOAgent:
         ) = rollout.get_training_batch(self.config, self.device)
         count = len(actions)
         metrics = []
+        approximate_kls = []
+        clip_fractions = []
+        completed_epochs = 0
         early_stopped = False
         for _ in range(self.config.ppo_epochs):
             indices = torch.randperm(count, device=self.device)
+            epoch_completed = True
             for start in range(0, count, self.config.minibatch_size):
                 batch_indices = indices[start:start + self.config.minibatch_size]
                 logits, values = self.network(observations[batch_indices])
@@ -257,13 +261,23 @@ class PixelPPOAgent:
                     actions[batch_indices]
                 )
                 log_ratio = (
-                    new_log_probabilities
-                    - old_log_probabilities[batch_indices]
+                    new_log_probabilities - old_log_probabilities[batch_indices]
                 )
                 ratio = torch.exp(log_ratio)
                 approximate_kl = ((ratio - 1.0) - log_ratio).mean()
-                if approximate_kl.item() > self.config.target_kl:
+                clip_fraction = (
+                    (torch.abs(ratio - 1.0) > self.config.clip_epsilon)
+                    .float()
+                    .mean()
+                )
+                approximate_kls.append(float(approximate_kl.detach().item()))
+                clip_fractions.append(float(clip_fraction.detach().item()))
+                if (
+                    self.config.target_kl is not None
+                    and approximate_kl.detach().item() > self.config.target_kl
+                ):
                     early_stopped = True
+                    epoch_completed = False
                     break
                 batch_advantages = advantages[batch_indices]
                 unclipped = ratio * batch_advantages
@@ -303,16 +317,26 @@ class PixelPPOAgent:
                         ),
                     )
                 )
+            if epoch_completed:
+                completed_epochs += 1
             if early_stopped:
                 break
+        if not metrics:
+            raise RuntimeError(
+                "PPO KL safeguard stopped before any optimizer update; "
+                "reduce the learning rate or increase target_kl."
+            )
         self.training_steps += len(metrics)
         return {
             'loss': float(np.mean([metric[0] for metric in metrics])),
             'policy_loss': float(np.mean([metric[1] for metric in metrics])),
             'value_loss': float(np.mean([metric[2] for metric in metrics])),
             'entropy': float(np.mean([metric[3] for metric in metrics])),
-            'approx_kl': float(np.mean([metric[4] for metric in metrics])),
-            'clip_fraction': float(np.mean([metric[5] for metric in metrics])),
+            'approximate_kl': float(np.mean(approximate_kls)),
+            'clip_fraction': float(np.mean(clip_fractions)),
+            'epochs_completed': completed_epochs,
+            'kl_early_stopped': early_stopped,
+            'approx_kl': float(np.mean(approximate_kls)),
             'early_stopped': early_stopped,
         }
 
@@ -450,6 +474,8 @@ class PixelPPOAgent:
         self._validate_checkpoint(checkpoint)
         self.network.load_state_dict(checkpoint['network'])
         self.optimizer.load_state_dict(checkpoint['optimizer'])
+        for parameter_group in self.optimizer.param_groups:
+            parameter_group['lr'] = self.config.learning_rate
         self.environment_steps = int(checkpoint.get('environment_steps', 0))
         self.training_steps = int(checkpoint.get('training_steps', 0))
         return checkpoint

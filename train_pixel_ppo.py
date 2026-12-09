@@ -70,15 +70,14 @@ def load_existing_best_validation(path, config):
 
 
 def parse_args():
-    defaults = PixelPPOConfig()
     parser = argparse.ArgumentParser(
         description='Train a pixel-based PPO policy from stacked game frames.'
     )
-    parser.add_argument('--level', type=int, default=defaults.level)
-    parser.add_argument('--episodes', type=int, default=defaults.episodes)
-    parser.add_argument(
-        '--max-episode-steps', type=int, default=defaults.max_episode_steps
-    )
+    # None defaults let resume preserve checkpoint settings unless the user
+    # explicitly supplies an override on the command line.
+    parser.add_argument('--level', type=int, default=None)
+    parser.add_argument('--episodes', type=int, default=None)
+    parser.add_argument('--max-episode-steps', type=int, default=None)
     parser.add_argument('--resume', nargs='?', const='auto', default=None)
     parser.add_argument(
         '--initialize-from-dqn',
@@ -87,31 +86,24 @@ def parse_args():
         help='Initialize the PPO CNN and policy head from a validated pixel-DQN best.pt.',
     )
     parser.add_argument('--render', action='store_true')
-    parser.add_argument('--seed', type=int, default=defaults.seed)
+    parser.add_argument('--seed', type=int, default=None)
     parser.add_argument('--num-agents', type=int, default=1)
-    parser.add_argument('--gamma', type=float, default=defaults.gamma)
-    parser.add_argument('--rollout-steps', type=int, default=defaults.rollout_steps)
-    parser.add_argument('--ppo-epochs', type=int, default=defaults.ppo_epochs)
-    parser.add_argument('--minibatch-size', type=int, default=defaults.minibatch_size)
-    parser.add_argument('--learning-rate', type=float, default=defaults.learning_rate)
-    parser.add_argument('--clip-epsilon', type=float, default=defaults.clip_epsilon)
-    parser.add_argument('--gae-lambda', type=float, default=defaults.gae_lambda)
-    parser.add_argument('--target-kl', type=float, default=defaults.target_kl)
+    parser.add_argument('--gamma', type=float, default=None)
+    parser.add_argument('--rollout-steps', type=int, default=None)
+    parser.add_argument('--ppo-epochs', type=int, default=None)
+    parser.add_argument('--minibatch-size', type=int, default=None)
+    parser.add_argument('--learning-rate', type=float, default=None)
+    parser.add_argument('--clip-epsilon', type=float, default=None)
+    parser.add_argument('--gae-lambda', type=float, default=None)
+    parser.add_argument('--value-loss-coefficient', type=float, default=None)
+    parser.add_argument('--entropy-coefficient', type=float, default=None)
     parser.add_argument(
-        '--value-loss-coefficient',
+        '--target-kl',
         type=float,
-        default=defaults.value_loss_coefficient,
+        default=None,
+        help='Stop PPO epochs when approximate KL exceeds this value; pass 0 to disable.',
     )
-    parser.add_argument(
-        '--entropy-coefficient',
-        type=float,
-        default=defaults.entropy_coefficient,
-    )
-    parser.add_argument(
-        '--completion-speed-bonus',
-        type=float,
-        default=defaults.completion_speed_bonus,
-    )
+    parser.add_argument('--completion-speed-bonus', type=float, default=None)
     parser.add_argument('--validation-interval', type=int, default=100)
     parser.add_argument('--validation-episodes', type=int, default=10)
     parser.add_argument(
@@ -130,7 +122,6 @@ def parse_args():
     )
     return parser.parse_args()
 
-
 def main():
     args = parse_args()
     if args.num_agents <= 0:
@@ -143,26 +134,54 @@ def main():
         raise ValueError("--initialize-from-dqn cannot be combined with --resume")
     if not 0.0 <= args.minimum_validation_success_rate <= 1.0:
         raise ValueError("minimum-validation-success-rate must be between 0 and 1")
+    defaults = PixelPPOConfig()
+    resume_checkpoint = None
+    if args.resume is not None:
+        candidate = (
+            Path(defaults.checkpoint_dir)
+            / f'level_{args.level if args.level is not None else defaults.level}'
+            / 'latest.pt'
+            if args.resume == 'auto'
+            else Path(args.resume)
+        )
+        if candidate.exists():
+            resume_checkpoint = torch.load(candidate, map_location='cpu')
+    saved_config = (
+        resume_checkpoint.get('config', {})
+        if resume_checkpoint is not None
+        else {}
+    )
+    valid_fields = set(PixelPPOConfig.__dataclass_fields__)
+    saved_config = {
+        key: value for key, value in saved_config.items()
+        if key in valid_fields
+    }
+    config = PixelPPOConfig(**saved_config) if saved_config else PixelPPOConfig()
+    overrides = {
+        'level': args.level,
+        'episodes': args.episodes,
+        'max_episode_steps': args.max_episode_steps,
+        'seed': args.seed,
+        'gamma': args.gamma,
+        'rollout_steps': args.rollout_steps,
+        'ppo_epochs': args.ppo_epochs,
+        'minibatch_size': args.minibatch_size,
+        'learning_rate': args.learning_rate,
+        'clip_epsilon': args.clip_epsilon,
+        'gae_lambda': args.gae_lambda,
+        'value_loss_coefficient': args.value_loss_coefficient,
+        'entropy_coefficient': args.entropy_coefficient,
+        'target_kl': (None if args.target_kl == 0 else args.target_kl),
+        'completion_speed_bonus': args.completion_speed_bonus,
+    }
     config = replace(
-        PixelPPOConfig(),
-        level=args.level,
-        episodes=args.episodes,
-        max_episode_steps=args.max_episode_steps,
-        seed=args.seed,
-        gamma=args.gamma,
-        rollout_steps=args.rollout_steps,
-        ppo_epochs=args.ppo_epochs,
-        minibatch_size=args.minibatch_size,
-        learning_rate=args.learning_rate,
-        clip_epsilon=args.clip_epsilon,
-        gae_lambda=args.gae_lambda,
-        target_kl=args.target_kl,
-        value_loss_coefficient=args.value_loss_coefficient,
-        entropy_coefficient=args.entropy_coefficient,
-        completion_speed_bonus=args.completion_speed_bonus,
+        config,
+        **{key: value for key, value in overrides.items() if value is not None},
         checkpoint_dir='checkpoints/pixel_ppo',
         log_dir='logs/pixel_ppo',
     )
+    if args.target_kl == 0:
+        config = replace(config, target_kl=None)
     run_dir, checkpoint_path = training_output_paths(config, args.resume)
     resume_path = (
         checkpoint_path if args.resume == 'auto' else Path(args.resume)
