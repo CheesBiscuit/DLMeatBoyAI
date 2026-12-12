@@ -200,6 +200,11 @@ py -3 evaluate_pixel_ppo.py --level 2 --episodes 5
 py -3 evaluate_pixel_ppo.py --checkpoint checkpoints/pixel_ppo/level_1/run_YYYYMMDD_HHMMSS/best_sampled.pt --levels 1 2 3 --episodes 10
 ```
 
+When `--resume` is used without a path, PPO searches checkpoint directories
+for the newest `latest.pt` (restricted to `--level` when supplied). If no
+checkpoint is found, it exits with a clear error instead of silently selecting
+a default checkpoint location. An explicit path resumes that exact run.
+
 PPO stores independent rollouts per parallel environment, uses generalized
 advantage estimation, and updates a clipped actor-critic policy. Its
 checkpoints and logs are kept separate from DQN under
