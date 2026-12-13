@@ -12,11 +12,16 @@ from checkpoint_utils import replace_with_retry
 from dqn_config import DQNConfig
 
 
-FRAME_SIZE = 84
-FRAME_STACK_SIZE = 4
-RGB_CHANNELS = 3
-FRAME_SHAPE = (RGB_CHANNELS, FRAME_SIZE, FRAME_SIZE)
-OBSERVATION_SHAPE = (FRAME_STACK_SIZE, *FRAME_SHAPE)
+from feature_extractors import (
+    FRAME_SIZE,
+    FRAME_STACK_SIZE,
+    RGB_CHANNELS,
+    FRAME_SHAPE,
+    OBSERVATION_SHAPE,
+    PixelCNNFeatureExtractor,
+)
+
+
 OBSERVATION_MODE = 'semantic_rgb_mask_v2'
 
 
@@ -44,15 +49,9 @@ def resolve_device(device=None):
 class PixelQNetwork(nn.Module):
     def __init__(self, action_count):
         super().__init__()
-        self.features = nn.Sequential(
-            nn.Conv2d(FRAME_STACK_SIZE * RGB_CHANNELS, 32, kernel_size=8, stride=4),
-            nn.ReLU(),
-            nn.Conv2d(32, 64, kernel_size=4, stride=2),
-            nn.ReLU(),
-            nn.Conv2d(64, 64, kernel_size=3, stride=1),
-            nn.ReLU(),
-            nn.Flatten(),
-        )
+        # The encoder owns frame validation, normalization and convolutional
+        # extraction. Its child-module order preserves pixel-DQN state-dict keys.
+        self.features = PixelCNNFeatureExtractor()
         self.head = nn.Sequential(
             nn.Linear(64 * 7 * 7, 512),
             nn.ReLU(),
@@ -60,16 +59,6 @@ class PixelQNetwork(nn.Module):
         )
 
     def forward(self, frames):
-        if frames.ndim != 5 or tuple(frames.shape[1:]) != OBSERVATION_SHAPE:
-            raise ValueError(
-                f"Observations must have shape (batch, {OBSERVATION_SHAPE})"
-            )
-        frames = frames.float().div(255.0).reshape(
-            frames.shape[0],
-            FRAME_STACK_SIZE * RGB_CHANNELS,
-            FRAME_SIZE,
-            FRAME_SIZE,
-        )
         return self.head(self.features(frames))
 
 

@@ -10,17 +10,18 @@ from torch import nn
 
 from checkpoint_utils import replace_with_retry
 from dqn_config import DQNConfig
+from feature_extractors import MLPFeatureExtractor
 
 
 class QNetwork(nn.Module):
     def __init__(self, observation_size, action_count, hidden_size=128):
         super().__init__()
-        self.layers = nn.Sequential(
-            nn.Linear(observation_size, hidden_size),
-            nn.ReLU(),
-            nn.Linear(hidden_size, hidden_size),
-            nn.ReLU(),
-            nn.Linear(hidden_size, action_count),
+        # Keep the sequential layers directly under this attribute so existing
+        # DQN checkpoints retain their original state-dict keys.
+        self.layers = MLPFeatureExtractor(
+            observation_size,
+            hidden_size=hidden_size,
+            output_size=action_count,
         )
 
     def forward(self, observations):
