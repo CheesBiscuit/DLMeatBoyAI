@@ -31,7 +31,7 @@ py -3 play_manual.py --level 2
 Train the independent DQN:
 
 ```powershell
-py -3 train_dqn.py --level 2
+py -3 train_dqn.py --level 2 --observation-mode local_grid
 ```
 
 Training is headless by default. Add `--render` to display every training frame.
@@ -66,40 +66,27 @@ py -3 train_dqn.py --level 2 --resume checkpoints/dqn/level_2/latest.pt
 ```
 
 Evaluate a trained model with rendering and greedy (epsilon-zero) actions.
-For the original state MLP, use:
+For the MLP, `local_grid` is the only supported vector observation mode. It
+combines the 12 original normalized player-state features with an egocentric
+11x11x3 semantic tile grid (solid terrain, hazards, and the next objective),
+for 375 inputs total. Evaluate it with:
 
 ```powershell
 py -3 evaluate.py --level 2 --episodes 5
 ```
 
-For the enriched local-grid MLP, use:
-
-```powershell
-py -3 evaluate.py --level 2 --observation-mode local_grid --episodes 5
-```
-
 Evaluation automatically prefers the newest validated `best.pt` for that
-level. If none exists, it uses the newest `latest.pt` and prints a warning that
-the policy has not passed greedy validation. An explicit `best.pt` path can
-also be passed with `--checkpoint`.
+level and observation mode. If none exists, it uses the newest `latest.pt` and
+warns that the policy has not passed greedy validation. An explicit checkpoint
+path can also be passed with `--checkpoint`.
 
 Choose another level by passing `--level N` to the training, evaluation, or
-manual-play command. The DQN supports two observation modes: `state` (the original 12-value normalized
-player-state vector) and `local_grid` (the same 12 values plus an egocentric
-11x11x3 semantic tile grid: solid terrain, hazards, and the next objective).
-The latter produces a 375-value vector for the MLP. Select it with
-`--observation-mode local_grid`; for example:
-
-```powershell
-py -3 train_dqn.py --level 2 --observation-mode local_grid
-```
-
-The default `state` mode preserves compatibility with existing 12-input
-checkpoints. Local-grid checkpoints and logs are stored separately under
-`.../level_<N>/local_grid/`. Both modes use six discrete actions, a
-two-hidden-layer Q-network, experience replay, and a periodically synchronized
-target network. Episode limits are truncations, so
-the agent still bootstraps across time limits. Its reward penalizes each step,
+manual-play command. The MLP accepts only the 375-value `local_grid` vector
+observation described above. The CNN instead consumes four stacked 84x84 RGB
+semantic game frames. Both use six discrete actions and a target network; the
+MLP uses a two-hidden-layer Q-network, while the CNN uses its convolutional
+network and frame-based replay buffer. Episode limits are truncations, so the
+agent still bootstraps across time limits. Its reward penalizes each step,
 rewards progress toward the goal, and grants a completion bonus for unused
 episode steps. After changing reward settings, train from scratch rather than
 resuming a checkpoint with replay data collected under the old rewards. Model
@@ -160,7 +147,8 @@ py -3 train_pixel_dqn.py --level 2 --num-agents 10
 `--num-agents` controls the number of parallel game instances sharing one
 model and replay buffer (default `1`). Add `--render` to display the first
 instance while all instances train. Pixel-model checkpoints and logs are stored
-under `checkpoints/pixel_dqn/` and `logs/pixel_dqn/`; replay stores individual
+under `checkpoints/pixel_dqn/level_<N>/run_<ID>/` and
+`logs/pixel_dqn/level_<N>/run_<ID>/`; replay stores individual
 RGB frames rather than duplicated frame stacks to limit memory use. RGB replay
 uses about three times the frame storage of the previous grayscale format;
 grayscale pixel-DQN checkpoints must be retrained because their network inputs
