@@ -58,6 +58,12 @@ class DQNEnvironmentTests(unittest.TestCase):
         finally:
             env.close()
 
+    def test_legacy_state_observation_mode_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'local_grid'):
+            DQNConfig(observation_mode='state')
+        with self.assertRaisesRegex(ValueError, 'local_grid'):
+            SMBEnv(level=2, observation_mode='state')
+
     def test_local_grid_observation_shape_and_bounds(self):
         env = SMBEnv(level=2, max_episode_steps=20, observation_mode='local_grid')
         try:
