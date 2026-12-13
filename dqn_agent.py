@@ -174,7 +174,14 @@ class DQNAgent:
 
         current_q = self.online_network(states_tensor).gather(1, actions_tensor).squeeze(1)
         with torch.no_grad():
-            next_q = self.target_network(next_states_tensor).max(dim=1).values
+            # Double DQN decouples action selection from action evaluation,
+            # reducing the positive Q-value bias of the vanilla max target.
+            next_actions = self.online_network(next_states_tensor).argmax(
+                dim=1, keepdim=True
+            )
+            next_q = self.target_network(next_states_tensor).gather(
+                1, next_actions
+            ).squeeze(1)
             target_q = rewards_tensor + (
                 self.config.gamma * next_q * (1.0 - terminated_tensor)
             )

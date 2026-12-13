@@ -50,6 +50,16 @@ class PixelActorCritic(nn.Module):
         self.policy_head = nn.Linear(512, action_count)
         self.value_head = nn.Linear(512, 1)
 
+        # Orthogonal initialization is a strong, well-tested PPO default.
+        # A small actor-head gain starts with near-uniform action probabilities,
+        # while the critic starts with a non-degenerate value estimate.
+        nn.init.orthogonal_(self.shared[0].weight, gain=np.sqrt(2))
+        nn.init.zeros_(self.shared[0].bias)
+        nn.init.orthogonal_(self.policy_head.weight, gain=0.01)
+        nn.init.zeros_(self.policy_head.bias)
+        nn.init.orthogonal_(self.value_head.weight, gain=1.0)
+        nn.init.zeros_(self.value_head.bias)
+
     def forward(self, observations):
         features = self.shared(self.features(observations))
         return self.policy_head(features), self.value_head(features).squeeze(1)
@@ -287,7 +297,7 @@ class PixelPPOAgent:
                     1.0 + self.config.clip_epsilon,
                 ) * batch_advantages
                 policy_loss = -torch.minimum(unclipped, clipped).mean()
-                value_loss = nn.functional.mse_loss(
+                value_loss = nn.functional.smooth_l1_loss(
                     values, returns[batch_indices]
                 )
                 entropy = distribution.entropy().mean()

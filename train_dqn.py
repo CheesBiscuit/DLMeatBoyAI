@@ -36,6 +36,13 @@ CSV_FIELDS = (
     'completion_speed_reward_accumulated',
     'epsilon',
     'average_loss',
+    'average_policy_loss',
+    'average_value_loss',
+    'average_entropy',
+    'approximate_kl',
+    'clip_fraction',
+    'epochs_completed',
+    'kl_early_stopped',
     'minimum_distance_to_goal',
 )
 
@@ -47,6 +54,8 @@ INTEGER_FIELDS = {
     'deaths',
     'final_goal_reached',
     'environment_steps',
+    'epochs_completed',
+    'kl_early_stopped',
 }
 STATISTIC_DEFAULTS = {
     'episode': 0,
@@ -67,6 +76,13 @@ STATISTIC_DEFAULTS = {
     'completion_speed_reward_accumulated': 0.0,
     'epsilon': 0.0,
     'average_loss': 0.0,
+    'average_policy_loss': 0.0,
+    'average_value_loss': 0.0,
+    'average_entropy': 0.0,
+    'approximate_kl': 0.0,
+    'clip_fraction': 0.0,
+    'epochs_completed': 0,
+    'kl_early_stopped': 0,
     'minimum_distance_to_goal': 0.0,
 }
 

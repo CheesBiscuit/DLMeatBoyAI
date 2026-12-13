@@ -448,6 +448,13 @@ def main():
                                 info['completion_speed_reward_accumulated'],
                             'epsilon': 0.0,
                             'average_loss': 0.0,
+                            'average_policy_loss': 0.0,
+                            'average_value_loss': 0.0,
+                            'average_entropy': 0.0,
+                            'approximate_kl': 0.0,
+                            'clip_fraction': 0.0,
+                            'epochs_completed': 0,
+                            'kl_early_stopped': 0,
                             'minimum_distance_to_goal':
                                 info['minimum_distance_to_goal'],
                             'progress': int(episode_made_progress),
@@ -492,6 +499,16 @@ def main():
                 episode_stats['average_loss'] = (
                     update_metrics['loss'] if update_metrics else 0.0
                 )
+                if update_metrics:
+                    episode_stats.update({
+                        'average_policy_loss': update_metrics['policy_loss'],
+                        'average_value_loss': update_metrics['value_loss'],
+                        'average_entropy': update_metrics['entropy'],
+                        'approximate_kl': update_metrics['approximate_kl'],
+                        'clip_fraction': update_metrics['clip_fraction'],
+                        'epochs_completed': update_metrics['epochs_completed'],
+                        'kl_early_stopped': int(update_metrics['kl_early_stopped']),
+                    })
                 statistics_rows.append(episode_stats)
                 write_episode(csv_path, episode_stats)
                 completion_time = episode_stats['completion_time_seconds']
