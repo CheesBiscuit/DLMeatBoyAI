@@ -1,14 +1,12 @@
-from math import dist
 import pygame
-import time
 
 from tiles import Tile, Ckpt, DiagonalTile, Saw
-from settings import level_bg, tile_size_x, tile_size_y, screen_width, screen_height, render_blocks
-from player import Player, PlayerCollection
+from settings import level_bg, tile_size_x, tile_size_y, screen_width, screen_height
+from player import Player
 
 
 class Level:
-    def __init__(self, level_data, surface, single_player=False, background=None,
+    def __init__(self, level_data, surface, single_player=True, background=None,
                  player_scale=None, player_jump_speed=None):
         # level setup
         self.display_surface = surface
@@ -65,13 +63,9 @@ class Level:
                     if self.single_player:
                         self.player = Player(
                             (x, y),
-                            use_brain=False,
                             asset_scale=self.player_scale,
                             player_jump_speed=self.player_jump_speed,
                         )
-                    else:
-                        self.player_collection = PlayerCollection(
-                            (x, y), self.display_surface)
                 if cell == 'D':
                     hazard = Tile((x, y), tile_size_x, tile_size_y, 'blue')
                     self.hazards.add(hazard)
@@ -215,28 +209,3 @@ class Level:
         success = self.check_ckpt_dist(self.player, announce=False)
         death_reason = self.is_dead(self.player)
         return success, death_reason
-
-    def run(self):
-        # background
-        self.display_surface.blit(self.background, (0, 0))
-
-        # level tiles
-        if render_blocks:
-            self.tiles.draw(self.display_surface)
-            self.diagonal_tiles.draw(self.display_surface)
-            self.hazards.draw(self.display_surface)
-            self.ckpts.draw(self.display_surface)
-            self.checkpoints.draw(self.display_surface)
-
-        # player
-        num_alive = self.player_collection.update()
-        for player in self.player_collection.players:
-            if player.sprite.is_alive:
-                self.horizontal_movement_collision(player)
-                self.vertical_movement_collision(player)
-                self.check_ckpt_dist(player)
-                self.is_dead(player)
-            player.draw(self.display_surface)
-        if num_alive == 0:
-            self.player_collection.evolve_population(self.level_definition)
-            self.num_iterations += 1
