@@ -1,0 +1,33 @@
+import unittest
+from unittest.mock import patch
+
+from train import parse_selection
+
+
+class UnifiedTrainingCliTests(unittest.TestCase):
+    def test_defaults_to_existing_mlp_dqn(self):
+        selected, remaining = parse_selection([])
+        self.assertEqual(selected.algorithm, 'dqn')
+        self.assertEqual(selected.architecture, 'mlp')
+        self.assertEqual(remaining, [])
+
+    def test_selects_all_four_combinations(self):
+        for algorithm in ('dqn', 'ppo'):
+            for architecture in ('mlp', 'cnn'):
+                selected, remaining = parse_selection([
+                    '--algorithm', algorithm, '--architecture', architecture,
+                    '--episodes', '2',
+                ])
+                self.assertEqual(selected.algorithm, algorithm)
+                self.assertEqual(selected.architecture, architecture)
+                self.assertEqual(remaining, ['--episodes', '2'])
+
+    def test_dispatches_ppo_to_ppo_trainer(self):
+        with patch('train_ppo.main') as trainer:
+            from train import main
+            main(['--algorithm', 'ppo', '--architecture', 'cnn', '--episodes', '3'])
+            trainer.assert_called_once_with(['--architecture', 'cnn', '--episodes', '3'])
+
+
+if __name__ == '__main__':
+    unittest.main()
