@@ -404,7 +404,7 @@ class DQNAgentTests(unittest.TestCase):
                         'episode_length': np.int64(2),
                     }],
                 )
-                restored = DQNAgent(12, 6, config=config, device='cpu')
+                restored = DQNAgent(375, 6, config=config, device='cpu')
                 saved = restored.load_checkpoint(checkpoint)
                 self.assertEqual(saved['episode'], 1)
                 self.assertEqual(saved['training_stats'][0]['episode_reward'], 1.0)
@@ -434,8 +434,8 @@ class DQNAgentTests(unittest.TestCase):
             learning_starts=0,
             hidden_size=8,
         )
-        old_agent = DQNAgent(12, 6, config=old_config, device='cpu')
-        new_agent = DQNAgent(12, 6, config=new_config, device='cpu')
+        old_agent = DQNAgent(375, 6, config=old_config, device='cpu')
+        new_agent = DQNAgent(375, 6, config=new_config, device='cpu')
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / 'old-rewards.pt'
             old_agent.save_checkpoint(checkpoint, episode=1)
@@ -449,7 +449,7 @@ class DQNAgentTests(unittest.TestCase):
             learning_starts=1,
             hidden_size=8,
         )
-        agent = DQNAgent(12, 6, config=config, device='cpu')
+        agent = DQNAgent(375, 6, config=config, device='cpu')
         metrics = {
             'episodes': 10,
             'successes': 9,
@@ -462,7 +462,7 @@ class DQNAgentTests(unittest.TestCase):
             import torch
 
             checkpoint = torch.load(checkpoint_path, map_location='cpu')
-            restored = DQNAgent(12, 6, config=config, device='cpu')
+            restored = DQNAgent(375, 6, config=config, device='cpu')
             restored.load_policy_checkpoint(checkpoint)
 
             self.assertEqual(restored.epsilon, 0.0)
