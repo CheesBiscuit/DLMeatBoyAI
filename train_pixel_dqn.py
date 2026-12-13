@@ -20,6 +20,7 @@ from smb_env import SMBEnv
 from train_dqn import (
     read_statistics,
     save_training_plot,
+    should_save_validated_policy,
     training_output_paths,
     write_episode,
     write_statistics,
@@ -55,26 +56,6 @@ def evaluate_greedy_policy(agent, env, episodes, seed):
             else None
         ),
     }
-
-
-def should_save_validated_policy(validation, best_validation, minimum_success_rate):
-    if (
-        validation['successes'] == 0
-        or validation['success_rate'] < minimum_success_rate
-    ):
-        return False
-    if best_validation is None:
-        return True
-    if validation['success_rate'] > best_validation['success_rate']:
-        return True
-    if validation['success_rate'] < best_validation['success_rate']:
-        return False
-    average_time = validation['average_completion_time_seconds']
-    best_average_time = best_validation.get('average_completion_time_seconds')
-    return (
-        average_time is not None
-        and (best_average_time is None or average_time < best_average_time)
-    )
 
 
 def load_existing_best_validation(path, config):

@@ -64,7 +64,7 @@ def reset_progress_files(files):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Reset genetic-algorithm weights and state-DQN checkpoints. "
+            "Reset genetic-algorithm weights and MLP-DQN checkpoints. "
             "Logs and pixel-DQN checkpoints are left untouched."
         )
     )

@@ -55,10 +55,10 @@ class SMBEnv(gym.Env):
         self.max_episode_steps = max_episode_steps
         self.config = config or DQNConfig()
         self.observation_mode = observation_mode or self.config.observation_mode
-        if self.observation_mode not in ('state', 'local_grid'):
-            raise ValueError("observation_mode must be 'state' or 'local_grid'")
+        if self.observation_mode != 'local_grid':
+            raise ValueError("observation_mode must be 'local_grid'")
         self.action_space = spaces.Discrete(len(ACTION_NAMES))
-        observation_size = 12 if self.observation_mode == 'state' else 12 + 11 * 11 * 3
+        observation_size = 12 + 11 * 11 * 3
         self.observation_space = spaces.Box(
             low=-1.0, high=1.0, shape=(observation_size,), dtype=np.float32
         )
@@ -227,8 +227,6 @@ class SMBEnv(gym.Env):
             posinf=1.0,
             neginf=-1.0,
         ).astype(np.float32, copy=False)
-        if self.observation_mode == 'state':
-            return observation
         return np.concatenate((observation, self._get_local_semantic_grid().reshape(-1)))
 
     def _get_local_semantic_grid(self):

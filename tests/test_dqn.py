@@ -41,12 +41,12 @@ class DQNEnvironmentTests(unittest.TestCase):
             env.close()
             lvls.pop()
 
-    def test_reset_and_all_actions_return_valid_observations(self):
-        env = SMBEnv(level=2, max_episode_steps=50, observation_mode='state')
+    def test_reset_and_all_actions_return_valid_local_grid_observations(self):
+        env = SMBEnv(level=2, max_episode_steps=50, observation_mode='local_grid')
         try:
             for action in range(6):
                 observation, info = env.reset(seed=action)
-                self.assertEqual(observation.shape, (12,))
+                self.assertEqual(observation.shape, (375,))
                 self.assertTrue(env.observation_space.contains(observation))
                 self.assertFalse(info['success'])
                 next_observation, reward, terminated, truncated, _ = env.step(action)
@@ -57,6 +57,12 @@ class DQNEnvironmentTests(unittest.TestCase):
                 self.assertIsInstance(truncated, bool)
         finally:
             env.close()
+
+    def test_legacy_state_observation_mode_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'local_grid'):
+            DQNConfig(observation_mode='state')
+        with self.assertRaisesRegex(ValueError, 'local_grid'):
+            SMBEnv(level=2, observation_mode='state')
 
     def test_local_grid_observation_shape_and_bounds(self):
         env = SMBEnv(level=2, max_episode_steps=20, observation_mode='local_grid')
@@ -359,13 +365,13 @@ class DQNEnvironmentTests(unittest.TestCase):
 
 class DQNAgentTests(unittest.TestCase):
     def test_replay_buffer_samples_transitions(self):
-        replay = ReplayBuffer(capacity=4, observation_size=12, seed=3)
+        replay = ReplayBuffer(capacity=4, observation_size=375, seed=3)
         for action in range(4):
-            state = np.full(12, action, dtype=np.float32)
+            state = np.full(375, action, dtype=np.float32)
             replay.add(state, action, float(action), state + 1, action == 3)
         states, actions, rewards, next_states, terminated = replay.sample(2)
-        self.assertEqual(states.shape, (2, 12))
-        self.assertEqual(next_states.shape, (2, 12))
+        self.assertEqual(states.shape, (2, 375))
+        self.assertEqual(next_states.shape, (2, 375))
         self.assertEqual(actions.shape, (2,))
         self.assertEqual(rewards.shape, (2,))
         self.assertEqual(terminated.shape, (2,))
@@ -381,7 +387,7 @@ class DQNAgentTests(unittest.TestCase):
             max_episode_steps=2,
         )
         env = SMBEnv(level=2, max_episode_steps=2)
-        agent = DQNAgent(12, 6, config=config, device='cpu')
+        agent = DQNAgent(375, 6, config=config, device='cpu')
         try:
             state, _ = env.reset(seed=config.seed)
             terminated = truncated = False
@@ -404,7 +410,7 @@ class DQNAgentTests(unittest.TestCase):
                         'episode_length': np.int64(2),
                     }],
                 )
-                restored = DQNAgent(12, 6, config=config, device='cpu')
+                restored = DQNAgent(375, 6, config=config, device='cpu')
                 saved = restored.load_checkpoint(checkpoint)
                 self.assertEqual(saved['episode'], 1)
                 self.assertEqual(saved['training_stats'][0]['episode_reward'], 1.0)
@@ -434,8 +440,8 @@ class DQNAgentTests(unittest.TestCase):
             learning_starts=0,
             hidden_size=8,
         )
-        old_agent = DQNAgent(12, 6, config=old_config, device='cpu')
-        new_agent = DQNAgent(12, 6, config=new_config, device='cpu')
+        old_agent = DQNAgent(375, 6, config=old_config, device='cpu')
+        new_agent = DQNAgent(375, 6, config=new_config, device='cpu')
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / 'old-rewards.pt'
             old_agent.save_checkpoint(checkpoint, episode=1)
@@ -449,7 +455,7 @@ class DQNAgentTests(unittest.TestCase):
             learning_starts=1,
             hidden_size=8,
         )
-        agent = DQNAgent(12, 6, config=config, device='cpu')
+        agent = DQNAgent(375, 6, config=config, device='cpu')
         metrics = {
             'episodes': 10,
             'successes': 9,
@@ -462,7 +468,7 @@ class DQNAgentTests(unittest.TestCase):
             import torch
 
             checkpoint = torch.load(checkpoint_path, map_location='cpu')
-            restored = DQNAgent(12, 6, config=config, device='cpu')
+            restored = DQNAgent(375, 6, config=config, device='cpu')
             restored.load_policy_checkpoint(checkpoint)
 
             self.assertEqual(restored.epsilon, 0.0)
@@ -486,11 +492,11 @@ class DQNAgentTests(unittest.TestCase):
             def reset(self, seed):
                 self.seeds.append(seed)
                 self.current_seed = seed
-                return np.zeros(12, dtype=np.float32), {}
+                return np.zeros(375, dtype=np.float32), {}
 
             def step(self, action):
                 return (
-                    np.zeros(12, dtype=np.float32),
+                    np.zeros(375, dtype=np.float32),
                     0.0,
                     True,
                     False,

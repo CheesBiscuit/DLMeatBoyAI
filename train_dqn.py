@@ -1,6 +1,7 @@
 import argparse
 import csv
 import statistics
+import sys
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -165,6 +166,7 @@ def should_save_validated_policy(validation, best_validation, minimum_success_ra
 
 
 def save_training_plot(statistics_rows, path):
+    """Plot learning signals with successful and failed returns separated."""
     import matplotlib
 
     matplotlib.use('Agg')
@@ -173,36 +175,47 @@ def save_training_plot(statistics_rows, path):
     if not statistics_rows:
         return
 
-    statistics_rows = [normalize_statistics_row(row) for row in statistics_rows]
-    episodes = np.array([row['episode'] for row in statistics_rows])
-    rewards = np.array([row['episode_reward'] for row in statistics_rows], dtype=float)
-    successes = np.array([row['success'] for row in statistics_rows], dtype=float)
-    checkpoints = np.array(
-        [row['checkpoints_reached'] for row in statistics_rows], dtype=float
+    rows = [normalize_statistics_row(row) for row in statistics_rows]
+    episodes = np.array([row['episode'] for row in rows])
+    rewards = np.array([row['episode_reward'] for row in rows], dtype=float)
+    successes = np.array([row['success'] for row in rows], dtype=float)
+    checkpoints = np.array([row['checkpoints_reached'] for row in rows], dtype=float)
+    deaths = np.array([row['deaths'] for row in rows], dtype=float)
+    epsilons = np.array([row['epsilon'] for row in rows], dtype=float)
+    losses = np.array([row['average_loss'] for row in rows], dtype=float)
+
+    window = min(100, len(rows))
+    kernel = np.ones(window)
+    moving_episodes = episodes[window - 1:]
+    success_counts = np.convolve(successes, kernel, mode='valid')
+    failure_counts = window - success_counts
+    success_reward_sum = np.convolve(rewards * successes, kernel, mode='valid')
+    failure_reward_sum = np.convolve(rewards * (1.0 - successes), kernel, mode='valid')
+    success_reward_mean = np.divide(
+        success_reward_sum, success_counts,
+        out=np.full_like(success_reward_sum, np.nan), where=success_counts > 0,
     )
-    deaths = np.array([row['deaths'] for row in statistics_rows], dtype=float)
-    epsilons = np.array([row['epsilon'] for row in statistics_rows], dtype=float)
-    losses = np.array([row['average_loss'] for row in statistics_rows], dtype=float)
+    failure_reward_mean = np.divide(
+        failure_reward_sum, failure_counts,
+        out=np.full_like(failure_reward_sum, np.nan), where=failure_counts > 0,
+    )
+    moving_success = success_counts / window * 100
+    moving_checkpoints = np.convolve(checkpoints, kernel / window, mode='valid')
+    moving_deaths = np.convolve(deaths, kernel / window, mode='valid')
     completion_rows = [
-        row for row in statistics_rows
+        row for row in rows
         if row.get('success') and row.get('completion_time_seconds') is not None
     ]
-    window = min(100, len(rewards))
-    moving_rewards = np.convolve(rewards, np.ones(window) / window, mode='valid')
-    moving_episodes = episodes[window - 1:]
-    moving_success = np.convolve(successes, np.ones(window) / window, mode='valid') * 100
-    moving_checkpoints = np.convolve(
-        checkpoints, np.ones(window) / window, mode='valid'
-    )
-    moving_deaths = np.convolve(deaths, np.ones(window) / window, mode='valid')
 
-    figure, axes = plt.subplots(8, 1, figsize=(11, 23), constrained_layout=True)
-    axes[0].plot(episodes, rewards, alpha=0.35)
-    axes[0].set_title('Reward per episode')
-    axes[1].plot(moving_episodes, moving_rewards)
-    axes[1].set_title(f'Moving average reward ({window}-episode window)')
-    axes[2].plot(moving_episodes, moving_success)
-    axes[2].set_title(f'Success rate ({window}-episode window, %)')
+    figure, axes = plt.subplots(8, 1, figsize=(11, 22), constrained_layout=True)
+    axes[0].plot(moving_episodes, moving_success)
+    axes[0].set_ylim(0, 100)
+    axes[0].set_ylabel('%')
+    axes[0].set_title(f'Greedy-independent training success rate ({window}-episode window)')
+    axes[1].plot(moving_episodes, success_reward_mean)
+    axes[1].set_title(f'Mean reward on successful episodes ({window}-episode window)')
+    axes[2].plot(moving_episodes, failure_reward_mean)
+    axes[2].set_title(f'Mean reward on failed episodes ({window}-episode window)')
     axes[3].plot(moving_episodes, moving_checkpoints)
     axes[3].set_title(f'Average checkpoints reached ({window}-episode window)')
     axes[4].plot(moving_episodes, moving_deaths)
@@ -226,7 +239,11 @@ def save_training_plot(statistics_rows, path):
 
 def parse_args():
     defaults = DQNConfig()
-    parser = argparse.ArgumentParser(description='Train a DQN on a selected level.')
+    parser = argparse.ArgumentParser(description='Train an MLP or CNN DQN on a selected level.')
+    parser.add_argument(
+        '--architecture', choices=('mlp', 'cnn'), default='mlp',
+        help='Model architecture: local-grid MLP or stacked-frame CNN.',
+    )
     parser.add_argument('--level', type=int, default=defaults.level)
     parser.add_argument('--episodes', type=int, default=defaults.episodes)
     parser.add_argument('--max-episode-steps', type=int, default=defaults.max_episode_steps)
@@ -234,9 +251,9 @@ def parse_args():
     parser.add_argument('--render', action='store_true', help='Render each training step.')
     parser.add_argument('--seed', type=int, default=defaults.seed)
     parser.add_argument(
-        '--observation-mode', choices=('state', 'local_grid'),
-        default=defaults.observation_mode,
-        help='12-value state baseline or state plus an 11x11x3 local semantic grid.',
+        '--observation-mode', choices=('local_grid',),
+        default='local_grid',
+        help='12 original state features plus an 11x11x3 local semantic grid.',
     )
     parser.add_argument(
         '--validation-interval',
@@ -260,43 +277,89 @@ def parse_args():
 
 
 def training_output_paths(config, resume):
+    """Return one isolated run directory, or the directory belonging to a resume.
+
+    Fresh runs always get a run ID. Automatic resume selects the newest
+    checkpoint for this model/level instead of relying on a root-level
+    latest.pt that may belong to an older run.
+    """
     base_log_dir = Path(config.log_dir) / f'level_{config.level}'
     base_checkpoint_dir = Path(config.checkpoint_dir) / f'level_{config.level}'
-    if config.observation_mode != 'state':
-        base_log_dir = base_log_dir / config.observation_mode
-        base_checkpoint_dir = base_checkpoint_dir / config.observation_mode
-    if resume == 'auto' or resume is None:
-        run_name = None
-        checkpoint_path = base_checkpoint_dir / 'latest.pt'
-        if resume is None and (
-            (base_log_dir / 'episodes.csv').exists() or checkpoint_path.exists()
-        ):
-            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-            run_name = f'run_{timestamp}'
-            suffix = 1
-            while (
-                (base_log_dir / run_name).exists()
-                or (base_checkpoint_dir / run_name).exists()
-            ):
-                run_name = f'run_{timestamp}_{suffix}'
-                suffix += 1
-        if run_name is not None:
-            return (
-                base_log_dir / run_name,
-                base_checkpoint_dir / run_name / 'latest.pt',
+    if Path(config.checkpoint_dir).name == 'dqn':
+        base_log_dir = base_log_dir / 'local_grid'
+        base_checkpoint_dir = base_checkpoint_dir / 'local_grid'
+    base_log_dir.mkdir(parents=True, exist_ok=True)
+    base_checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+    if resume == 'auto':
+        candidates = list(base_checkpoint_dir.glob('run_*/latest.pt'))
+        root_checkpoint = base_checkpoint_dir / 'latest.pt'
+        if root_checkpoint.exists():
+            candidates.append(root_checkpoint)
+        if not candidates:
+            raise FileNotFoundError(
+                f'No resumable latest.pt checkpoint found under {base_checkpoint_dir}'
             )
+        checkpoint_path = max(candidates, key=lambda path: path.stat().st_mtime)
+        if checkpoint_path.parent == base_checkpoint_dir:
+            return base_log_dir, checkpoint_path
+        return base_log_dir / checkpoint_path.parent.name, checkpoint_path
+
+    if resume is not None:
+        checkpoint_path = Path(resume)
+        if checkpoint_path.name == 'best.pt':
+            raise ValueError('best.pt is for evaluation only; resume from latest.pt.')
+        if checkpoint_path.parent.parent == base_checkpoint_dir:
+            return base_log_dir / checkpoint_path.parent.name, checkpoint_path
         return base_log_dir, checkpoint_path
 
-    checkpoint_path = Path(resume)
-    if checkpoint_path.parent.parent == base_checkpoint_dir:
-        run_log_dir = base_log_dir / checkpoint_path.parent.name
-        if run_log_dir.exists():
-            return run_log_dir, checkpoint_path
-    return base_log_dir, checkpoint_path
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    run_name = f'run_{timestamp}'
+    suffix = 1
+    while (base_log_dir / run_name).exists() or (base_checkpoint_dir / run_name).exists():
+        run_name = f'run_{timestamp}_{suffix}'
+        suffix += 1
+    return base_log_dir / run_name, base_checkpoint_dir / run_name / 'latest.pt'
 
 
 def main():
-    args = parse_args()
+    argv = sys.argv[1:]
+    architecture = 'mlp'
+    forwarded_args = []
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument == '--architecture':
+            if index + 1 >= len(argv):
+                raise ValueError('--architecture requires mlp or cnn')
+            architecture = argv[index + 1]
+            index += 2
+            continue
+        if argument.startswith('--architecture='):
+            architecture = argument.split('=', 1)[1]
+            index += 1
+            continue
+        forwarded_args.append(argument)
+        index += 1
+    if architecture not in ('mlp', 'cnn'):
+        raise ValueError("--architecture must be 'mlp' or 'cnn'")
+    if architecture == 'cnn':
+        import train_pixel_dqn
+
+        original_argv = sys.argv
+        try:
+            sys.argv = [original_argv[0], *forwarded_args]
+            train_pixel_dqn.main()
+        finally:
+            sys.argv = original_argv
+        return
+
+    original_argv = sys.argv
+    try:
+        sys.argv = [original_argv[0], *forwarded_args]
+        args = parse_args()
+    finally:
+        sys.argv = original_argv
     if args.validation_interval <= 0:
         raise ValueError("validation-interval must be positive")
     if args.validation_episodes <= 0:
