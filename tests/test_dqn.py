@@ -41,12 +41,12 @@ class DQNEnvironmentTests(unittest.TestCase):
             env.close()
             lvls.pop()
 
-    def test_reset_and_all_actions_return_valid_observations(self):
-        env = SMBEnv(level=2, max_episode_steps=50, observation_mode='state')
+    def test_reset_and_all_actions_return_valid_local_grid_observations(self):
+        env = SMBEnv(level=2, max_episode_steps=50, observation_mode='local_grid')
         try:
             for action in range(6):
                 observation, info = env.reset(seed=action)
-                self.assertEqual(observation.shape, (12,))
+                self.assertEqual(observation.shape, (375,))
                 self.assertTrue(env.observation_space.contains(observation))
                 self.assertFalse(info['success'])
                 next_observation, reward, terminated, truncated, _ = env.step(action)
@@ -359,13 +359,13 @@ class DQNEnvironmentTests(unittest.TestCase):
 
 class DQNAgentTests(unittest.TestCase):
     def test_replay_buffer_samples_transitions(self):
-        replay = ReplayBuffer(capacity=4, observation_size=12, seed=3)
+        replay = ReplayBuffer(capacity=4, observation_size=375, seed=3)
         for action in range(4):
-            state = np.full(12, action, dtype=np.float32)
+            state = np.full(375, action, dtype=np.float32)
             replay.add(state, action, float(action), state + 1, action == 3)
         states, actions, rewards, next_states, terminated = replay.sample(2)
-        self.assertEqual(states.shape, (2, 12))
-        self.assertEqual(next_states.shape, (2, 12))
+        self.assertEqual(states.shape, (2, 375))
+        self.assertEqual(next_states.shape, (2, 375))
         self.assertEqual(actions.shape, (2,))
         self.assertEqual(rewards.shape, (2,))
         self.assertEqual(terminated.shape, (2,))
@@ -381,7 +381,7 @@ class DQNAgentTests(unittest.TestCase):
             max_episode_steps=2,
         )
         env = SMBEnv(level=2, max_episode_steps=2)
-        agent = DQNAgent(12, 6, config=config, device='cpu')
+        agent = DQNAgent(375, 6, config=config, device='cpu')
         try:
             state, _ = env.reset(seed=config.seed)
             terminated = truncated = False
@@ -486,11 +486,11 @@ class DQNAgentTests(unittest.TestCase):
             def reset(self, seed):
                 self.seeds.append(seed)
                 self.current_seed = seed
-                return np.zeros(12, dtype=np.float32), {}
+                return np.zeros(375, dtype=np.float32), {}
 
             def step(self, action):
                 return (
-                    np.zeros(12, dtype=np.float32),
+                    np.zeros(375, dtype=np.float32),
                     0.0,
                     True,
                     False,
