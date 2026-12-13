@@ -187,6 +187,14 @@ def main(argv=None):
                 if env.closed:
                     break
 
+            rollout_ready = len(rollout) >= config.rollout_steps or terminated or truncated
+            if rollout_ready:
+                if not terminated and not truncated:
+                    rollout.finish_stream(0, agent.value(state))
+                metrics = agent.update(rollout)
+                episode_losses.append(metrics['loss'])
+                rollout = RolloutBuffer()
+
             if terminated or truncated:
                 completed_episode += 1
                 episode_stats = {
@@ -229,21 +237,35 @@ def main(argv=None):
                 episode_reward = 0.0
                 episode_losses = []
                 episode_length = 0
+
+                if completed_episode % config.checkpoint_interval == 0:
+                    agent.save_checkpoint(checkpoint_path, completed_episode, rows)
+                if (
+                    completed_episode % args.validation_interval == 0
+                    or completed_episode == config.episodes
+                ):
+                    validation = evaluate_policy(
+                        agent, validation_env, args.architecture,
+                        args.validation_episodes, config.seed + 1_000_000,
+                    )
+                    print(
+                        f"Greedy validation @ episode {completed_episode}: "
+                        f"{validation['successes']}/{validation['episodes']} "
+                        f"({validation['success_rate']:.1%})"
+                    )
+                    if should_save_validated_policy(
+                        validation, best_validation,
+                        args.minimum_validation_success_rate,
+                    ):
+                        agent.save_policy_checkpoint(best_path, completed_episode, validation)
+                        best_validation = validation
+
                 if completed_episode < config.episodes:
                     observation, _ = env.reset(seed=config.seed + completed_episode + 1)
                     stack = PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE))) if args.architecture == 'cnn' else None
                     state = stack.frames.copy() if stack is not None else observation
 
-            if len(rollout) >= config.rollout_steps or terminated or truncated:
-                if not terminated and not truncated:
-                    rollout.finish_stream(0, agent.value(state))
-                metrics = agent.update(rollout)
-                episode_losses.append(metrics['loss'])
-                rollout = RolloutBuffer()
-                if completed_episode and (
-                    completed_episode % config.checkpoint_interval == 0
-                ):
-                    agent.save_checkpoint(checkpoint_path, completed_episode, rows)
+        agent.save_checkpoint(checkpoint_path, completed_episode, rows)
                 if completed_episode and (
                     completed_episode % args.validation_interval == 0
                     or completed_episode == config.episodes
