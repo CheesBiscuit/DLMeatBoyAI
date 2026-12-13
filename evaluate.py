@@ -22,7 +22,7 @@ def parse_args():
     parser.add_argument('--max-episode-steps', type=int, default=None)
     parser.add_argument('--checkpoint', type=Path, default=None)
     parser.add_argument(
-        '--observation-mode', choices=('state', 'local_grid'), default='state',
+        '--observation-mode', choices=('local_grid',), default='local_grid',
         help='Select the checkpoint family when --checkpoint is not supplied.',
     )
     return parser.parse_args()
