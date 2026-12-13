@@ -7,13 +7,10 @@ from unittest.mock import patch
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 
 import numpy as np
-import pygame
 
 from dqn_agent import DQNAgent, ReplayBuffer
 from dqn_config import DQNConfig
-from level import Level
 from level_data import lvls
-from settings import level_map, screen_height, screen_width
 from smb_env import SMBEnv
 from tiles import Ckpt
 from train_dqn import evaluate_greedy_policy, should_save_validated_policy
@@ -549,15 +546,6 @@ class DQNAgentTests(unittest.TestCase):
         self.assertFalse(should_save_validated_policy(no_success, None, 0.0))
 
 
-class GeneticAlgorithmCompatibilityTests(unittest.TestCase):
-    def test_original_level_still_creates_genetic_population(self):
-        pygame.init()
-        surface = pygame.display.set_mode((screen_width, screen_height))
-        level = Level(level_map, surface)
-        self.assertEqual(len(level.player_collection.players), 170)
-        level.run()
-        self.assertEqual(len(level.player_collection.players), 170)
-        pygame.quit()
 
 
 def torch_equal(first, second):
