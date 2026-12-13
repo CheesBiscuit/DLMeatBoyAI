@@ -6,12 +6,11 @@ from player import Player
 
 
 class Level:
-    def __init__(self, level_data, surface, single_player=True, background=None,
+    def __init__(self, level_data, surface, background=None,
                  player_scale=None, player_jump_speed=None):
         # level setup
         self.display_surface = surface
         self.background = level_bg if background is None else background
-        self.single_player = single_player
         self.player_scale = player_scale
         self.player_jump_speed = player_jump_speed
         self.player = None
@@ -60,12 +59,11 @@ class Level:
                     )
                     self.checkpoints.add(checkpoint)
                 if cell == 'P':
-                    if self.single_player:
-                        self.player = Player(
-                            (x, y),
-                            asset_scale=self.player_scale,
-                            player_jump_speed=self.player_jump_speed,
-                        )
+                    self.player = Player(
+                        (x, y),
+                        asset_scale=self.player_scale,
+                        player_jump_speed=self.player_jump_speed,
+                    )
                 if cell == 'D':
                     hazard = Tile((x, y), tile_size_x, tile_size_y, 'blue')
                     self.hazards.add(hazard)
@@ -197,8 +195,8 @@ class Level:
         return None
 
     def step_single(self, action, jump_pressed=False):
-        if not self.single_player or self.player is None:
-            raise RuntimeError("This level was not initialized for a single player")
+        if self.player is None:
+            raise RuntimeError("This level has no player start tile ('P')")
 
         self.player.update_action(action, jump_pressed)
         self.horizontal_movement_collision(self.player)
