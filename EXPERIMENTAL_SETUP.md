@@ -7,17 +7,18 @@ conditions and reporting requirements.
 
 ## Model status
 
-The repository currently implements two DQN agents:
+The maintained entry points implement four combinations:
 
 1. **DQN + MLP** using the `local_grid` vector observation (375 float values).
 2. **DQN + CNN** using four stacked semantic RGB frames (84 x 84 pixels per
    frame, three colour channels per frame).
+3. **PPO + MLP** using the same local-grid vector representation.
+4. **PPO + CNN** using four stacked semantic RGB frames and a shared
+   actor-critic network.
 
-**PPO + CNN is planned, not implemented in the current repository.** The
-intended PPO experiment will use the same semantic-frame preprocessing and CNN
-feature extractor as the pixel DQN, with PPO-specific actor and critic heads.
-That shared encoder arrangement still needs to be implemented and verified
-before the PPO comparison can be run.
+The unified entry point is `train.py`; PPO can also be trained directly with
+`train_ppo.py`. The CNN encoder is shared as an implementation component,
+but DQN and PPO maintain separate model parameters and training algorithms.
 
 The former 12-input, state-only MLP observation is not a maintained mode or a
 currently runnable baseline. The 12 original player-state features remain in
@@ -120,13 +121,17 @@ difference rather than forcing an artificial match.
 
 - The MLP observation mode is `local_grid` only. The old `state` mode and
   its training/evaluation commands are no longer supported.
-- The unified training entry point is `train_dqn.py`; choose the MLP or CNN
-  with `--architecture mlp` or `--architecture cnn`. The CNN implementation
-  remains in `train_pixel_dqn.py`.
+- The unified training entry point is `train.py`; choose the algorithm with
+  `--algorithm dqn|ppo` and the representation with
+  `--architecture mlp|cnn`.
 - The current CNN evaluator is `evaluate_pixel_dqn.py`; the MLP evaluator is
   `evaluate.py`.
-- PPO + CNN is a future implementation task, not a currently executable
-  experiment.
+- PPO + MLP and PPO + CNN are implemented through `train_ppo.py`; use
+  `train.py --algorithm ppo --architecture mlp|cnn` for unified dispatch.
+- PPO logs policy/value losses, entropy, approximate KL, clip fraction,
+  epochs completed, KL early stops and optimizer update counts to its episode
+  CSV. It preserves the best observed greedy policy separately from a policy
+  that meets the configured reliability threshold.
 - The project unit tests were most recently reported as passing by the
   project owner. GPU/Slurm training has not yet been verified on the VSC
   cluster, so cluster execution should be treated as untested until a real
