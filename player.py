@@ -1,17 +1,12 @@
 import os
-import numpy as np
-import random
 import pygame
-import time
-import collections
 
 from support import import_folder
-from settings import MUTATION_BAD_TO_KEEP, MUTATION_CUT_OFF, MUTATION_MODIFY_CHANCE_LIMIT, generation_size, max_alive_time, N_INPUT, N_HIDDEN, N_OUTPUT, screen_width, screen_height, train, get_nn_inputs, scale_factor, jump_speed
-from nnet import NNet
+from settings import scale_factor, jump_speed
 
 
 class Player(pygame.sprite.Sprite):
-    def __init__(self, pos, use_brain=True, asset_scale=None, player_jump_speed=None):
+    def __init__(self, pos, asset_scale=None, player_jump_speed=None):
         super().__init__()
         self.asset_scale = scale_factor if asset_scale is None else asset_scale
         self.player_jump_speed = jump_speed if player_jump_speed is None else player_jump_speed
@@ -44,10 +39,6 @@ class Player(pygame.sprite.Sprite):
         self.on_right = False
         self.completed = False
 
-        # neural net
-        self.nnet = NNet(N_INPUT, N_HIDDEN, N_OUTPUT) if use_brain else None
-        self.fitness = 0
-        self.start_time = time.time()
 
     def reset(self):
         self.frame_index = 0
@@ -75,9 +66,6 @@ class Player(pygame.sprite.Sprite):
         self.on_right = False
         self.completed = False
 
-        # neural net
-        self.fitness = 0
-        self.start_time = time.time()
 
     def import_character_assets(self):
         character_path = os.path.join(
@@ -160,32 +148,6 @@ class Player(pygame.sprite.Sprite):
         if keys[pygame.K_SPACE] and (self.on_ground or self.on_left or self.on_right):
             self.click_jump()
 
-    def get_nn_input(self, frame):
-        inputs = self.nnet.get_final_value(
-            [self.rect.x / screen_width, self.rect.y / screen_height, frame])
-
-        self.wall_jump_right = False
-        self.wall_jump_left = False
-
-        if self.block_wall_jump > 0:
-            self.block_wall_jump -= 1
-
-        if inputs[0] > 0.55:
-            self.click_right()
-        elif inputs[0] < 0.45:
-            self.click_left()
-        else:
-            if self.on_ground:
-                self.direction.x = 0
-
-        if inputs[1] > 0.5 and (self.on_ground or self.on_left or self.on_right):
-            self.click_jump()
-
-        self.assign_fitness(self.fitness - self.fitness * 0.0001)
-
-    def assign_fitness(self, points):
-        self.fitness = points
-
     def get_status(self):
         if not self.on_ground and (self.on_left or self.on_right):
             self.status = "wall"
@@ -219,16 +181,6 @@ class Player(pygame.sprite.Sprite):
         else:
             self.block_wall_jump = 10
 
-    def update(self, frame):
-        # self.get_input()
-        if get_nn_inputs:
-            if self.is_alive:
-                self.get_nn_input(frame)
-        else:
-            self.get_input()
-        self.get_status()
-        self.animate()
-
     def update_action(self, action, jump_pressed=False):
         if action not in range(6):
             raise ValueError(f"Unknown player action: {action}")
@@ -250,130 +202,3 @@ class Player(pygame.sprite.Sprite):
 
         self.get_status()
         self.animate()
-
-    def create_offspring(p1, p2):
-        new_player = pygame.sprite.GroupSingle()
-        new_player_sprite = Player(Player.start_pos)
-        new_player_sprite.nnet.create_mixed_weights(
-            p1.sprite.nnet, p2.sprite.nnet)
-        new_player.add(new_player_sprite)
-        return new_player
-
-
-class PlayerCollection:
-    def __init__(self, pos, surface):
-        self.surface = surface
-        self.pos = pos
-        self.frame = 0
-        self.create_new_generation()
-
-    def create_new_generation(self):
-        self.players = []
-        for _ in range(generation_size):
-            curr_player = pygame.sprite.GroupSingle()
-            player_sprite = Player(self.pos)
-            curr_player.add(player_sprite)
-            self.players.append(curr_player)
-        self.create_time = time.time()
-
-    def update(self):
-        num_alive = 0
-        for player in self.players:
-            if player.sprite.is_alive:
-                player.sprite.update(self.frame)
-            if player.sprite.is_alive and self.create_time + max_alive_time > time.time():
-                num_alive += 1
-
-        self.frame += 1
-        return num_alive
-
-    def bfs(self, grid, start):
-        if isinstance(grid, dict):
-            grid_rows = grid.get('tiles', [])
-            blocked_cells = set()
-            for obj in grid.get('objects', []):
-                if obj.get('type') == 'saw':
-                    blocked_cells.add((int(obj.get('x', 0)), int(obj.get('y', 0))))
-        else:
-            grid_rows = grid
-            blocked_cells = set()
-
-        if not grid_rows:
-            return 0
-
-        queue = collections.deque([[start]])
-        seen = {start}
-        while queue:
-            path = queue.popleft()
-            x, y = path[-1]
-            if y >= 0 and y < len(grid_rows) and x >= 0 and x < len(grid_rows[y]) and grid_rows[y][x] == "T":
-                return len(path)
-            for x2, y2 in ((x+1, y), (x-1, y), (x, y+1), (x, y-1)):
-                if 0 <= x2 < screen_width // 10 and 0 <= y2 < screen_height // 10:
-                    if (x2, y2) in blocked_cells:
-                        continue
-                    if y2 >= len(grid_rows) or x2 >= len(grid_rows[y2]):
-                        continue
-                    cell = grid_rows[y2][x2]
-                    if cell in ('D', 'X', 'A', 'B', 'C', 'E'):
-                        continue
-                    if (x2, y2) not in seen:
-                        queue.append(path + [(x2, y2)])
-                        seen.add((x2, y2))
-        return 0
-
-    def evolve_population(self, level_map):
-
-        total_fitness = 0
-        for player in self.players:
-            if player.sprite.is_alive:
-                dist = self.bfs(
-                    level_map, (int(player.sprite.rect.x/10), int(player.sprite.rect.y/10)))
-                if dist > 0:
-                    player.sprite.fitness = max(player.sprite.fitness, 1 / dist)
-                else:
-                    player.sprite.fitness = max(player.sprite.fitness, 0)
-            total_fitness += player.sprite.fitness
-
-        self.players.sort(key=lambda x: x.sprite.fitness, reverse=True)
-
-        if train:
-            self.players[0].sprite.nnet.save_weights()
-
-        print("Avg. fitness:", total_fitness/generation_size)
-
-        cut_off = int(len(self.players) * MUTATION_CUT_OFF)
-        good_players = self.players[0:cut_off]
-        bad_players = self.players[cut_off:]
-        num_bad_to_take = int(len(self.players) * MUTATION_BAD_TO_KEEP)
-
-        for player in bad_players:
-            player.sprite.nnet.modify_weights()
-
-        new_players = []
-
-        idx_bad_to_take = np.random.choice(
-            np.arange(len(bad_players)), num_bad_to_take, replace=False)
-
-        for index in idx_bad_to_take:
-            new_players.append(bad_players[index])
-
-        new_players.extend(good_players)
-
-        while len(new_players) < len(self.players):
-            idx_to_breed = np.random.choice(
-                np.arange(len(good_players)), 2, replace=False)
-            if idx_to_breed[0] != idx_to_breed[1]:
-                new_player = Player.create_offspring(
-                    good_players[idx_to_breed[0]], good_players[idx_to_breed[1]])
-                if random.random() < MUTATION_MODIFY_CHANCE_LIMIT:
-                    new_player.sprite.nnet.modify_weights()
-                new_players.append(new_player)
-
-        for player in new_players:
-            player.sprite.reset()
-
-        self.players = new_players
-
-        self.create_time = time.time()
-        self.frame = 0
