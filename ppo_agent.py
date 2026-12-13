@@ -67,7 +67,7 @@ class RolloutBuffer:
             for index in range(len(stream) - 1, -1, -1):
                 item = stream[index]
                 if item["next_value"] is None:
-                    raise ValueError("finish each rollout stream with a bootstrap value")
+                    raise ValueError("each transition needs its next-state value")
                 delta = (item["reward"] + config.gamma
                          * (1.0 - float(item["terminated"])) * item["next_value"]
                          - item["value"])
@@ -126,9 +126,11 @@ class PPOAgent:
         if self.architecture == "cnn":
             if array.dtype != np.uint8:
                 raise ValueError("CNN observations must be uint8 RGB frame stacks")
+            unbatched_ndim = 4
         else:
             array = array.astype(np.float32, copy=False)
-        if array.ndim == (5 if self.architecture == "cnn" else 1):
+            unbatched_ndim = 1
+        if array.ndim == unbatched_ndim:
             array = array[np.newaxis, ...]
         return torch.as_tensor(array, device=self.device)
 

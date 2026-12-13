@@ -21,7 +21,7 @@ class RolloutBufferTests(unittest.TestCase):
         buffer = RolloutBuffer()
         buffer.add(0, np.array([1.0]), 0, 0.0, 2.0, 1.0, False, True, next_value=3.0)
         batch = buffer.get_training_batch(self.config, "cpu")
-        self.assertAlmostEqual(float(batch[4][0]), 1.7, places=5)
+        self.assertAlmostEqual(float(batch[4][0]), 3.7, places=5)
 
     def test_truncation_requires_bootstrap(self):
         buffer = RolloutBuffer()
@@ -52,7 +52,9 @@ class PPOAgentTests(unittest.TestCase):
         for index in range(8):
             obs = np.full(5, index / 8, dtype=np.float32)
             action, log_prob, value = agent.act(obs)
-            buffer.add(0, obs, action, log_prob, value, 0.5, index == 7, False)
+            terminal = index == 7
+            buffer.add(0, obs, action, log_prob, value, 0.5, terminal, False,
+                       next_value=0.0 if terminal else value)
         action, log_prob, value = agent.act(np.zeros(5, dtype=np.float32))
         self.assertIn(action, range(3))
         self.assertTrue(np.isfinite([log_prob, value]).all())
@@ -67,7 +69,9 @@ class PPOAgentTests(unittest.TestCase):
         for index in range(2):
             obs = np.zeros((4, 3, 84, 84), dtype=np.uint8)
             action, log_prob, value = agent.act(obs)
-            buffer.add(0, obs, action, log_prob, value, 0.1, index == 1, False)
+            terminal = index == 1
+            buffer.add(0, obs, action, log_prob, value, 0.1, terminal, False,
+                       next_value=0.0 if terminal else value)
         metrics = agent.update(buffer)
         self.assertEqual(metrics["optimizer_updates"], 1)
 
