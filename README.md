@@ -134,7 +134,7 @@ Run the DQN and genetic-algorithm smoke tests with:
 py -3 -m unittest discover -s tests
 ```
 
-Reset genetic-algorithm weights and state-DQN checkpoints with the
+Reset genetic-algorithm weights and MLP-DQN checkpoints with the
 confirmation-based utility:
 
 ```powershell
@@ -143,7 +143,7 @@ py -3 reset_progress.py
 ```
 
 The utility lists the exact files before confirmation. It leaves training logs,
-pixel-DQN checkpoints, and rendered output untouched. Use `--yes` only when
+CNN-DQN checkpoints, and rendered output untouched. Use `--yes` only when
 running it non-interactively.
 
 Train a separate CNN DQN directly from four stacked 84-by-84 RGB game frames
