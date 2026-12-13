@@ -69,21 +69,22 @@ identical observations.
 
 ## Experimental questions
 
-The planned comparison has two related questions:
+The implemented comparison has two related questions:
 
-1. How do the implemented DQN + MLP and DQN + CNN agents compare when trained
-   on the same level and evaluated under the same environment conditions?
-2. Once implemented, how does PPO + CNN compare with DQN + CNN when the visual
-   preprocessing and CNN feature extractor are held constant?
+1. How do DQN + MLP and DQN + CNN compare when trained on the same level and
+   evaluated under the same environment conditions?
+2. How do PPO + CNN and DQN + CNN compare when the visual preprocessing and
+   CNN feature-extractor architecture are held constant?
 
 The first comparison changes both the observation representation and the
 network architecture. It measures the combined effect of those choices; it
 does not isolate the effect of MLP versus CNN architecture alone.
 
 The second comparison is intended to isolate the learning algorithm more
-cleanly. It is only a fair algorithm comparison if PPO and DQN use the same
-semantic-frame preprocessing and shared CNN feature extractor, with other
-environment and evaluation conditions held constant.
+cleanly. PPO and DQN use the same semantic-frame preprocessing and reusable
+CNN feature-extractor implementation, but have separately trained weights.
+Hold environment and evaluation conditions constant; report that the
+algorithm-specific optimization and update schedules remain different.
 
 ## Controls and reporting protocol
 
@@ -97,9 +98,9 @@ For every comparison:
   count alone. This matters particularly when the CNN trainer uses multiple
   parallel environments.
 - Use the same evaluation protocol and held-out evaluation seeds for all
-  agents. The current evaluation scripts do not expose an evaluation-seed
-  command-line option, so reproducible seeded evaluation requires that support
-  to be added before the final comparison.
+  agents. PPO supports a fixed validation seed through `--validation-seed`.
+  The DQN evaluation scripts should also expose explicit evaluation seeds
+  before final cross-algorithm results are reported.
 - Evaluate policies without exploration for the primary results. If additional
   stochastic evaluation is useful, report it separately and state its
   exploration setting.
