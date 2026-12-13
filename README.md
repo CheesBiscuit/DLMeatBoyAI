@@ -58,10 +58,17 @@ python evaluate.py --level 2 --episodes 5
 python evaluate_pixel_dqn.py --level 2 --episodes 5
 ```
 
-PPO training runs greedy validation and saves `best.pt` only when the
-configured success-rate threshold is reached. A dedicated PPO evaluation
-command can be added separately; PPO policies can already be loaded through
-the agent's policy-checkpoint API.
+PPO training runs deterministic (greedy) validation on a fixed seed set.
+It saves `best_observed.pt` whenever the greedy success rate improves, even
+before the reliability threshold is met. It saves `best.pt` only when the
+configured minimum success-rate threshold is reached. Both are inference-only;
+resume training from `latest.pt`.
+
+PPO episode CSVs include policy loss, value loss, entropy, approximate KL
+(mean and maximum), clip fraction, completed PPO epochs, KL early-stop flags,
+and optimizer-update counts. A zero optimizer-update count with a KL early-stop
+flag means the safeguard rejected the first minibatch; training continues and
+the event is recorded rather than crashing.
 
 ## Checkpoints and metrics
 
@@ -71,8 +78,10 @@ the agent's policy-checkpoint API.
 - CNN-PPO: `checkpoints/cnn_ppo/level_<N>/run_<ID>/`
 
 Training CSVs and plots are written under the corresponding `logs/`
-directories. `latest.pt` is the resumable training checkpoint; `best.pt`
-contains a validated inference policy.
+directories. `latest.pt` is the resumable training checkpoint. For PPO,
+`best_observed.pt` preserves the strongest greedy validation result observed
+so far, while `best.pt` is reserved for policies meeting the configured
+success-rate threshold. Both PPO policy files are inference-only.
 
 The MLP accepts only the 375-value `local_grid` observation. The CNN uses
 four stacked semantic RGB frames (solid terrain, hazards, goal, checkpoints
