@@ -176,7 +176,6 @@ class Level:
             if ckpt.rect.colliderect(player.rect):
                 player.is_alive = False
                 player.completed = True
-                player.assign_fitness(ckpt.points)
                 if announce:
                     print("WON")
                 return True
@@ -186,7 +185,6 @@ class Level:
         player = self._unwrap_player(player)
         if player.rect.x <= 0 or player.rect.x >= screen_width or player.rect.y <= 0 or player.rect.y >= screen_height:
             player.is_alive = False
-            player.assign_fitness(0)
             return 'out_of_bounds'
         for hazard in self.hazards.sprites():
             if hasattr(hazard, 'collides_with_rect') and hazard.collides_with_rect(player.rect):
