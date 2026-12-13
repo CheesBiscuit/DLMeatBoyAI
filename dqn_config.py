@@ -5,7 +5,7 @@ from dataclasses import dataclass
 class DQNConfig:
     seed: int = 0
     level: int = 2
-    observation_mode: str = 'state'  # 'state' (12 values) or 'local_grid' (375 values)
+    observation_mode: str = 'local_grid'  # 12 state features plus an 11x11x3 semantic grid
     episodes: int = 10_000
     max_episode_steps: int = 1_000
     replay_capacity: int = 100_000
@@ -35,8 +35,8 @@ class DQNConfig:
     log_dir: str = 'logs/dqn'
 
     def __post_init__(self):
-        if self.observation_mode not in ('state', 'local_grid'):
-            raise ValueError("observation_mode must be 'state' or 'local_grid'")
+        if self.observation_mode != 'local_grid':
+            raise ValueError("observation_mode must be 'local_grid'")
         if not 1 <= self.level <= 8:
             raise ValueError("level must be between 1 and 8")
         if self.episodes <= 0 or self.max_episode_steps <= 0:
