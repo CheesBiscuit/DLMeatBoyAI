@@ -26,6 +26,15 @@ class TrainingMetricsTests(unittest.TestCase):
                     'epsilon': 0.5,
                     'average_loss': 0.2,
                     'minimum_distance_to_goal': 0.0,
+                    'ppo_policy_loss': -0.15,
+                    'ppo_value_loss': 0.8,
+                    'ppo_entropy': 1.2,
+                    'ppo_approximate_kl': 0.01,
+                    'ppo_approximate_kl_max': 0.03,
+                    'ppo_clip_fraction': 0.12,
+                    'ppo_epochs_completed': 3,
+                    'ppo_kl_early_stopped': 1,
+                    'ppo_optimizer_updates': 9,
                 },
                 append=False,
             )
@@ -44,7 +53,11 @@ class TrainingMetricsTests(unittest.TestCase):
             )
             rows = read_statistics(path)
             self.assertEqual(rows[0]['completion_time_seconds'], 1.5)
+            self.assertEqual(rows[0]['ppo_policy_loss'], -0.15)
+            self.assertEqual(rows[0]['ppo_kl_early_stopped'], 1)
+            self.assertEqual(rows[0]['ppo_optimizer_updates'], 9)
             self.assertIsNone(rows[1]['completion_time_seconds'])
+            self.assertEqual(rows[1]['ppo_optimizer_updates'], 0)
             plot_path = Path(directory) / 'training_metrics.png'
             save_training_plot(rows, plot_path)
             self.assertTrue(plot_path.is_file())
