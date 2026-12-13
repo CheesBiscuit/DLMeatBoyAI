@@ -62,6 +62,25 @@ class PPOAgentTests(unittest.TestCase):
         self.assertEqual(metrics["optimizer_updates"], 4)
         self.assertTrue(np.isfinite(metrics["loss"]))
 
+    def test_kl_safeguard_can_skip_first_minibatch_without_crashing(self):
+        config = PPOConfig(
+            ppo_epochs=2, minibatch_size=2, target_kl=1e-8
+        )
+        agent = PPOAgent("mlp", 2, observation_size=3, config=config, device="cpu")
+        buffer = RolloutBuffer()
+        for index in range(2):
+            observation = np.full(3, index, dtype=np.float32)
+            action, log_probability, value = agent.act(observation)
+            buffer.add(
+                0, observation, action, log_probability - 10.0, value,
+                0.1, index == 1, False, next_value=0.0 if index == 1 else value,
+            )
+        metrics = agent.update(buffer)
+        self.assertTrue(metrics["kl_early_stopped"])
+        self.assertEqual(metrics["optimizer_updates"], 0)
+        self.assertTrue(np.isfinite(metrics["approximate_kl"]))
+        self.assertEqual(agent.training_steps, 0)
+
     def test_cnn_agent_samples_and_updates(self):
         config = PPOConfig(ppo_epochs=1, minibatch_size=2, target_kl=None)
         agent = PPOAgent("cnn", 3, config=config, device="cpu")
