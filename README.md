@@ -78,8 +78,10 @@ the event is recorded rather than crashing.
 - CNN-PPO: `checkpoints/cnn_ppo/level_<N>/run_<ID>/`
 
 Training CSVs and plots are written under the corresponding `logs/`
-directories. `latest.pt` is the resumable training checkpoint; `best.pt`
-contains a validated inference policy.
+directories. `latest.pt` is the resumable training checkpoint. For PPO,
+`best_observed.pt` preserves the strongest greedy validation result observed
+so far, while `best.pt` is reserved for policies meeting the configured
+success-rate threshold. Both PPO policy files are inference-only.
 
 The MLP accepts only the 375-value `local_grid` observation. The CNN uses
 four stacked semantic RGB frames (solid terrain, hazards, goal, checkpoints
