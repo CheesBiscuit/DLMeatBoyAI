@@ -10,8 +10,6 @@ from torch import nn
 
 from checkpoint_utils import replace_with_retry
 from dqn_config import DQNConfig
-
-
 from feature_extractors import (
     FRAME_SIZE,
     FRAME_STACK_SIZE,

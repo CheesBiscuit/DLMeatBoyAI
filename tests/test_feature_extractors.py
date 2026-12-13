@@ -20,6 +20,12 @@ class FeatureExtractorTests(unittest.TestCase):
         output = encoder(torch.zeros(4, 375))
         self.assertEqual(tuple(output.shape), (4, 32))
         self.assertEqual(encoder.output_size, 32)
+        self.assertEqual(encoder.feature_size, 32)
+
+        projected = MLPFeatureExtractor(375, hidden_size=16, output_size=6)
+        self.assertEqual(projected.feature_size, 16)
+        self.assertEqual(projected.output_size, 6)
+        self.assertEqual(tuple(projected(torch.zeros(2, 375)).shape), (2, 6))
 
     def test_mlp_dqn_retains_legacy_state_dict_keys_and_shapes(self):
         network = QNetwork(observation_size=375, action_count=6, hidden_size=16)

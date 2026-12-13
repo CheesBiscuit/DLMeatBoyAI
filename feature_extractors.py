@@ -36,7 +36,8 @@ class MLPFeatureExtractor(nn.Sequential):
         if output_size is not None:
             layers.append(nn.Linear(hidden_size, output_size))
         super().__init__(*layers)
-        self.output_size = hidden_size
+        self.feature_size = hidden_size
+        self.output_size = output_size if output_size is not None else hidden_size
 
 
 class PixelCNNFeatureExtractor(nn.Sequential):
