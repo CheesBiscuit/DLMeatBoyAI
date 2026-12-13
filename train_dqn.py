@@ -234,9 +234,9 @@ def parse_args():
     parser.add_argument('--render', action='store_true', help='Render each training step.')
     parser.add_argument('--seed', type=int, default=defaults.seed)
     parser.add_argument(
-        '--observation-mode', choices=('state', 'local_grid'),
-        default=defaults.observation_mode,
-        help='12-value state baseline or state plus an 11x11x3 local semantic grid.',
+        '--observation-mode', choices=('local_grid',),
+        default='local_grid',
+        help='12 original state features plus an 11x11x3 local semantic grid.',
     )
     parser.add_argument(
         '--validation-interval',
@@ -260,39 +260,46 @@ def parse_args():
 
 
 def training_output_paths(config, resume):
+    """Return one isolated run directory, or the directory belonging to a resume.
+
+    Fresh runs always get a run ID. Automatic resume selects the newest
+    checkpoint for this model/level instead of relying on a root-level
+    latest.pt that may belong to an older run.
+    """
     base_log_dir = Path(config.log_dir) / f'level_{config.level}'
     base_checkpoint_dir = Path(config.checkpoint_dir) / f'level_{config.level}'
-    if config.observation_mode != 'state':
-        base_log_dir = base_log_dir / config.observation_mode
-        base_checkpoint_dir = base_checkpoint_dir / config.observation_mode
-    if resume == 'auto' or resume is None:
-        run_name = None
-        checkpoint_path = base_checkpoint_dir / 'latest.pt'
-        if resume is None and (
-            (base_log_dir / 'episodes.csv').exists() or checkpoint_path.exists()
-        ):
-            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-            run_name = f'run_{timestamp}'
-            suffix = 1
-            while (
-                (base_log_dir / run_name).exists()
-                or (base_checkpoint_dir / run_name).exists()
-            ):
-                run_name = f'run_{timestamp}_{suffix}'
-                suffix += 1
-        if run_name is not None:
-            return (
-                base_log_dir / run_name,
-                base_checkpoint_dir / run_name / 'latest.pt',
+    base_log_dir.mkdir(parents=True, exist_ok=True)
+    base_checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+    if resume == 'auto':
+        candidates = list(base_checkpoint_dir.glob('run_*/latest.pt'))
+        root_checkpoint = base_checkpoint_dir / 'latest.pt'
+        if root_checkpoint.exists():
+            candidates.append(root_checkpoint)
+        if not candidates:
+            raise FileNotFoundError(
+                f'No resumable latest.pt checkpoint found under {base_checkpoint_dir}'
             )
+        checkpoint_path = max(candidates, key=lambda path: path.stat().st_mtime)
+        if checkpoint_path.parent == base_checkpoint_dir:
+            return base_log_dir, checkpoint_path
+        return base_log_dir / checkpoint_path.parent.name, checkpoint_path
+
+    if resume is not None:
+        checkpoint_path = Path(resume)
+        if checkpoint_path.name == 'best.pt':
+            raise ValueError('best.pt is for evaluation only; resume from latest.pt.')
+        if checkpoint_path.parent.parent == base_checkpoint_dir:
+            return base_log_dir / checkpoint_path.parent.name, checkpoint_path
         return base_log_dir, checkpoint_path
 
-    checkpoint_path = Path(resume)
-    if checkpoint_path.parent.parent == base_checkpoint_dir:
-        run_log_dir = base_log_dir / checkpoint_path.parent.name
-        if run_log_dir.exists():
-            return run_log_dir, checkpoint_path
-    return base_log_dir, checkpoint_path
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    run_name = f'run_{timestamp}'
+    suffix = 1
+    while (base_log_dir / run_name).exists() or (base_checkpoint_dir / run_name).exists():
+        run_name = f'run_{timestamp}_{suffix}'
+        suffix += 1
+    return base_log_dir / run_name, base_checkpoint_dir / run_name / 'latest.pt'
 
 
 def main():
