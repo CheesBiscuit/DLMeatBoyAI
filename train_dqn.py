@@ -165,6 +165,7 @@ def should_save_validated_policy(validation, best_validation, minimum_success_ra
 
 
 def save_training_plot(statistics_rows, path):
+    """Plot learning signals with successful and failed returns separated."""
     import matplotlib
 
     matplotlib.use('Agg')
@@ -173,36 +174,47 @@ def save_training_plot(statistics_rows, path):
     if not statistics_rows:
         return
 
-    statistics_rows = [normalize_statistics_row(row) for row in statistics_rows]
-    episodes = np.array([row['episode'] for row in statistics_rows])
-    rewards = np.array([row['episode_reward'] for row in statistics_rows], dtype=float)
-    successes = np.array([row['success'] for row in statistics_rows], dtype=float)
-    checkpoints = np.array(
-        [row['checkpoints_reached'] for row in statistics_rows], dtype=float
+    rows = [normalize_statistics_row(row) for row in statistics_rows]
+    episodes = np.array([row['episode'] for row in rows])
+    rewards = np.array([row['episode_reward'] for row in rows], dtype=float)
+    successes = np.array([row['success'] for row in rows], dtype=float)
+    checkpoints = np.array([row['checkpoints_reached'] for row in rows], dtype=float)
+    deaths = np.array([row['deaths'] for row in rows], dtype=float)
+    epsilons = np.array([row['epsilon'] for row in rows], dtype=float)
+    losses = np.array([row['average_loss'] for row in rows], dtype=float)
+
+    window = min(100, len(rows))
+    kernel = np.ones(window)
+    moving_episodes = episodes[window - 1:]
+    success_counts = np.convolve(successes, kernel, mode='valid')
+    failure_counts = window - success_counts
+    success_reward_sum = np.convolve(rewards * successes, kernel, mode='valid')
+    failure_reward_sum = np.convolve(rewards * (1.0 - successes), kernel, mode='valid')
+    success_reward_mean = np.divide(
+        success_reward_sum, success_counts,
+        out=np.full_like(success_reward_sum, np.nan), where=success_counts > 0,
     )
-    deaths = np.array([row['deaths'] for row in statistics_rows], dtype=float)
-    epsilons = np.array([row['epsilon'] for row in statistics_rows], dtype=float)
-    losses = np.array([row['average_loss'] for row in statistics_rows], dtype=float)
+    failure_reward_mean = np.divide(
+        failure_reward_sum, failure_counts,
+        out=np.full_like(failure_reward_sum, np.nan), where=failure_counts > 0,
+    )
+    moving_success = success_counts / window * 100
+    moving_checkpoints = np.convolve(checkpoints, kernel / window, mode='valid')
+    moving_deaths = np.convolve(deaths, kernel / window, mode='valid')
     completion_rows = [
-        row for row in statistics_rows
+        row for row in rows
         if row.get('success') and row.get('completion_time_seconds') is not None
     ]
-    window = min(100, len(rewards))
-    moving_rewards = np.convolve(rewards, np.ones(window) / window, mode='valid')
-    moving_episodes = episodes[window - 1:]
-    moving_success = np.convolve(successes, np.ones(window) / window, mode='valid') * 100
-    moving_checkpoints = np.convolve(
-        checkpoints, np.ones(window) / window, mode='valid'
-    )
-    moving_deaths = np.convolve(deaths, np.ones(window) / window, mode='valid')
 
-    figure, axes = plt.subplots(8, 1, figsize=(11, 23), constrained_layout=True)
-    axes[0].plot(episodes, rewards, alpha=0.35)
-    axes[0].set_title('Reward per episode')
-    axes[1].plot(moving_episodes, moving_rewards)
-    axes[1].set_title(f'Moving average reward ({window}-episode window)')
-    axes[2].plot(moving_episodes, moving_success)
-    axes[2].set_title(f'Success rate ({window}-episode window, %)')
+    figure, axes = plt.subplots(8, 1, figsize=(11, 22), constrained_layout=True)
+    axes[0].plot(moving_episodes, moving_success)
+    axes[0].set_ylim(0, 100)
+    axes[0].set_ylabel('%')
+    axes[0].set_title(f'Greedy-independent training success rate ({window}-episode window)')
+    axes[1].plot(moving_episodes, success_reward_mean)
+    axes[1].set_title(f'Mean reward on successful episodes ({window}-episode window)')
+    axes[2].plot(moving_episodes, failure_reward_mean)
+    axes[2].set_title(f'Mean reward on failed episodes ({window}-episode window)')
     axes[3].plot(moving_episodes, moving_checkpoints)
     axes[3].set_title(f'Average checkpoints reached ({window}-episode window)')
     axes[4].plot(moving_episodes, moving_deaths)
