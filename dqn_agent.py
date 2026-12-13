@@ -8,18 +8,20 @@ import numpy as np
 import torch
 from torch import nn
 
+from checkpoint_utils import replace_with_retry
 from dqn_config import DQNConfig
+from feature_extractors import MLPFeatureExtractor
 
 
 class QNetwork(nn.Module):
     def __init__(self, observation_size, action_count, hidden_size=128):
         super().__init__()
-        self.layers = nn.Sequential(
-            nn.Linear(observation_size, hidden_size),
-            nn.ReLU(),
-            nn.Linear(hidden_size, hidden_size),
-            nn.ReLU(),
-            nn.Linear(hidden_size, action_count),
+        # Keep the sequential layers directly under this attribute so existing
+        # DQN checkpoints retain their original state-dict keys.
+        self.layers = MLPFeatureExtractor(
+            observation_size,
+            hidden_size=hidden_size,
+            output_size=action_count,
         )
 
     def forward(self, observations):
@@ -194,7 +196,7 @@ class DQNAgent:
         self.target_network.load_state_dict(self.online_network.state_dict())
 
     def save_checkpoint(self, path, episode, training_stats=None):
-        path = Path(path)
+        path = Path(path).resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         safe_stats = [
             {
@@ -227,13 +229,68 @@ class DQNAgent:
             ) as temp_file:
                 temp_path = Path(temp_file.name)
             torch.save(checkpoint, temp_path)
-            os.replace(temp_path, path)
+            replace_with_retry(temp_path, path)
         finally:
             if temp_path is not None and temp_path.exists():
                 temp_path.unlink()
 
+    def save_policy_checkpoint(self, path, episode, validation_metrics):
+        path = Path(path).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint = {
+            'checkpoint_type': 'dqn_policy',
+            'online_network': self.online_network.state_dict(),
+            'episode': episode,
+            'config': asdict(self.config),
+            'observation_size': self.observation_size,
+            'action_count': self.action_count,
+            'validation': dict(validation_metrics),
+        }
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent,
+                prefix=f'.{path.name}.',
+                suffix='.tmp',
+                delete=False,
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+            torch.save(checkpoint, temp_path)
+            replace_with_retry(temp_path, path)
+        finally:
+            if temp_path is not None and temp_path.exists():
+                temp_path.unlink()
+
+    def load_policy_checkpoint(self, checkpoint):
+        if checkpoint.get('checkpoint_type') != 'dqn_policy':
+            raise ValueError("Checkpoint is not a validated DQN policy")
+        if checkpoint['observation_size'] != self.observation_size:
+            raise ValueError("Checkpoint observation size does not match the environment")
+        if checkpoint['action_count'] != self.action_count:
+            raise ValueError("Checkpoint action count does not match the environment")
+        self.online_network.load_state_dict(checkpoint['online_network'])
+        self.update_target_network()
+        self.target_network.eval()
+        self.epsilon = 0.0
+        return checkpoint
+
     def load_checkpoint(self, path):
         checkpoint = torch.load(path, map_location=self.device)
+        if checkpoint.get('checkpoint_type') == 'dqn_policy':
+            raise ValueError(
+                "This is an inference-only policy checkpoint; resume training "
+                "from latest.pt instead."
+            )
+        saved_reward_scale = checkpoint.get('config', {}).get('reward_scale')
+        if (
+            saved_reward_scale is not None
+            and saved_reward_scale != self.config.reward_scale
+        ):
+            raise ValueError(
+                f"Checkpoint reward scale ({saved_reward_scale}) does not match "
+                f"configured reward scale ({self.config.reward_scale}); start a "
+                "fresh run instead of resuming."
+            )
         if checkpoint['observation_size'] != self.observation_size:
             raise ValueError("Checkpoint observation size does not match the environment")
         if checkpoint['action_count'] != self.action_count:

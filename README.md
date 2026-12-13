@@ -1,95 +1,135 @@
-# SuperMeatBoyAI
+# SuperMeatBoyAI — MLP/CNN DQN and PPO
 
-Code for [this video](https://youtu.be/5BmET_okYVk) on teaching an AI how to play Super Meat Boy using genetic algorithms
+This repository trains and evaluates four reinforcement-learning experiments
+for Super Meat Boy-style platform levels:
 
-[Great tutorial](https://www.youtube.com/playlist?list=PLZ1QII7yudbebDQ1Kiqdh1LNz6PavcptO) on how to use genetic algorithms with games in python
+- **MLP-DQN** observes a 375-value vector: 12 normalized player-state values
+  plus an egocentric 11x11x3 semantic tile grid.
+- **CNN-DQN** observes four stacked 84x84 RGB semantic game frames.
+- **MLP-PPO** uses the local-grid vector with a shared actor-critic MLP.
+- **CNN-PPO** uses four stacked semantic RGB frames with a shared actor-critic CNN.
 
-## Run modes
+All four use the same six-action game environment and reward design. DQN and PPO
+have separate algorithm-specific agents, configurations, and checkpoints.
 
-Each runnable entry point checks that its required libraries can be imported.
-If a library is missing or fails to load, the dependency manager installs its
-declared requirement with pip into the Python environment running the command.
-This may require network access. To install everything up front, run from the
-repository root:
+## Install
+
+Install the dependencies into the Python environment you intend to use:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+On Windows:
 
 ```powershell
 py -3 -m pip install -r requirements.txt
 ```
 
-The existing genetic algorithm remains the default:
+## Train
 
-```powershell
-py -3 main.py
+Use the unified entry point to select algorithm and architecture:
+
+```bash
+python train.py --algorithm dqn --architecture mlp --level 2 --episodes 10000
+python train.py --algorithm dqn --architecture cnn --level 2 --episodes 10000
+python train.py --algorithm ppo --architecture mlp --level 2 --episodes 10000
+python train.py --algorithm ppo --architecture cnn --level 2 --episodes 10000
 ```
 
-Play manually with the arrow keys or A/D, and Space/Up/W to jump:
+DQN remains the default, so the existing `train_dqn.py` commands continue to
+work. The CNN DQN trainer also supports `--num-agents` for parallel game
+instances sharing one model and replay buffer. PPO is also available directly
+through `train_ppo.py`; it accepts `--device auto|cpu|cuda`,
+`--rollout-steps`, `--ppo-epochs`, `--minibatch-size`, and
+`--learning-rate`.
 
-```powershell
-py -3 play_manual.py --level 2
+Training is headless by default. Add `--render` to display the game.
+Each fresh run receives its own timestamped output directory. Resume the newest
+run with `--resume`, or pass an explicit `latest.pt` path. Do not resume from
+`best.pt`: it is an inference-only validated policy.
+
+## Evaluate
+
+The existing DQN evaluation scripts remain available:
+
+```bash
+python evaluate.py --level 2 --episodes 5
+python evaluate_pixel_dqn.py --level 2 --episodes 5
 ```
 
-Train the independent DQN:
+PPO training runs greedy validation and saves `best.pt` only when the
+configured success-rate threshold is reached. A dedicated PPO evaluation
+command can be added separately; PPO policies can already be loaded through
+the agent's policy-checkpoint API.
 
-```powershell
-py -3 train_dqn.py --level 2
+## Checkpoints and metrics
+
+- MLP-DQN: `checkpoints/dqn/level_<N>/local_grid/run_<ID>/`
+- CNN-DQN: `checkpoints/pixel_dqn/level_<N>/run_<ID>/`
+- MLP-PPO: `checkpoints/mlp_ppo/level_<N>/run_<ID>/`
+- CNN-PPO: `checkpoints/cnn_ppo/level_<N>/run_<ID>/`
+
+Training CSVs and plots are written under the corresponding `logs/`
+directories. `latest.pt` is the resumable training checkpoint; `best.pt`
+contains a validated inference policy.
+
+The MLP accepts only the 375-value `local_grid` observation. The CNN uses
+four stacked semantic RGB frames (solid terrain, hazards, goal, checkpoints
+and player). These input representations are not interchangeable; do not load
+an MLP checkpoint into the CNN or vice versa. Start a fresh run after changing
+reward settings or observation representation.
+
+## Research comparison
+
+Compare the four combinations using the same level, reward settings,
+environment-step budget, evaluation seeds, and greedy evaluation protocol.
+Report success rate, reward, episode length, completion time, and wall-clock
+training time across multiple random seeds. Treat DQN-to-PPO checkpoint
+transfer as a separate experiment, not as a baseline.
+
+## VSC GPU training with Slurm
+
+A VS Code Tunnel is for interactive development; it does not allocate a GPU
+for long-running training. Submit a Slurm batch job to request a GPU:
+
+```bash
+sbatch --export=ALL,LEVEL=2,EPISODES=10000 SLURM/train_mlp.slurm
+sbatch --export=ALL,LEVEL=2,EPISODES=10000,NUM_AGENTS=4 SLURM/train_cnn.slurm
 ```
 
-Training is headless by default. Add `--render` to display every training frame.
-Use `--episodes` and `--max-episode-steps` to override the defaults in
-`dqn_config.py`. DQN checkpoints are stored under
-`checkpoints/dqn/level_<N>/`; CSV statistics and plots go to
-`logs/dqn/level_<N>/`. The genetic algorithm continues to use its existing
-`weights/` files.
+Add `,RESUME=auto` to the export list to resume the latest checkpoint.
+The Slurm scripts load the PyTorch CUDA and matplotlib modules from the VSC
+Lab 0 example, request a GPU and fail before training if CUDA is unavailable.
+They contain the example WICE account and short-test GPU partition from the
+guide. Check the current VSC course instructions and change the partition and
+wall time for longer runs according to the resources available to your account.
 
-Resume from the latest checkpoint for that level:
+See [SLURM/README.md](SLURM/README.md) for setup, job monitoring, resource
+guidance and troubleshooting. Environment simulation remains primarily on the
+CPU; the GPU accelerates neural-network computation, not automatically
+every game step.
 
-```powershell
-py -3 train_dqn.py --level 2 --resume
+## Manual play and tests
+
+Play a level with the keyboard:
+
+```bash
+python play_manual.py --level 2
 ```
 
-Or resume from an explicit checkpoint path:
+Run the unit tests:
 
-```powershell
-py -3 train_dqn.py --level 2 --resume checkpoints/dqn/level_2/latest.pt
+```bash
+python -m unittest discover -s tests -v
 ```
 
-Evaluate a trained model with rendering and greedy (epsilon-zero) actions:
+Reset MLP-DQN checkpoints (this does not delete logs or CNN checkpoints):
 
-```powershell
-py -3 evaluate.py --level 2 --episodes 5
+```bash
+python reset_progress.py --dry-run
+python reset_progress.py
 ```
 
-Choose another level by passing `--level N` to the training, evaluation, or
-manual-play command. The DQN uses a 12-value normalized observation, six
-discrete actions, a two-hidden-layer Q-network, experience replay, and a
-periodically synchronized target network. Episode limits are truncations, so
-the agent still bootstraps across time limits. Model checkpoints include the
-optimizer and training progress for resuming.
-
-The DQN environment recognizes optional `{'type': 'checkpoint', 'x': ..., 'y': ...}`
-objects in a level's `objects` list as one-time intermediate checkpoints. Their
-list order defines the progression order. The current built-in levels do not
-define intermediate checkpoints; their `T` tile is the completion goal.
-The level editor also supports painting `y` tiles (press **Y**) as yellow
-intermediate checkpoints; they are detected by the DQN like object checkpoints.
-
-Reward values are configured in `dqn_config.py`: step penalty `-0.01`, death
-penalty `-30`, intermediate checkpoint reward `+200`, final completion reward
-`+1000`, and distance shaping scale `2.0`. Distance shaping tracks the next
-unvisited checkpoint (then the finish) using the DQN discount factor. Checkpoint
-progress is retained until the episode ends and is reset on the next episode;
-the current game terminates on death rather than respawning mid-episode.
-Training CSVs include reward components, deaths, checkpoint progress, target
-distance, and environment steps. Existing CSV columns are upgraded with
-defaults when resumed. Start a fresh run after changing rewards rather than
-resuming an older checkpoint, whose replay buffer contains transitions scored
-with the old rewards. If the standard log or checkpoint path already exists, a
-fresh run uses timestamped subdirectories so it does not overwrite that run;
-the checkpoint path is printed and can be passed to `--resume <CHECKPOINT>` to
-continue it later.
-
-Run the DQN and genetic-algorithm smoke tests with:
-
-```powershell
-py -3 -m unittest discover -s tests
-```
+The reset utility lists the files first and asks for confirmation before
+deleting them.

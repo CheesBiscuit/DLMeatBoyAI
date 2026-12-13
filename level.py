@@ -1,19 +1,16 @@
-from math import dist
 import pygame
-import time
 
 from tiles import Tile, Ckpt, DiagonalTile, Saw
-from settings import level_bg, tile_size_x, tile_size_y, screen_width, screen_height, render_blocks
-from player import Player, PlayerCollection
+from settings import level_bg, tile_size_x, tile_size_y, screen_width, screen_height
+from player import Player
 
 
 class Level:
-    def __init__(self, level_data, surface, single_player=False, background=None,
+    def __init__(self, level_data, surface, background=None,
                  player_scale=None, player_jump_speed=None):
         # level setup
         self.display_surface = surface
         self.background = level_bg if background is None else background
-        self.single_player = single_player
         self.player_scale = player_scale
         self.player_jump_speed = player_jump_speed
         self.player = None
@@ -62,16 +59,11 @@ class Level:
                     )
                     self.checkpoints.add(checkpoint)
                 if cell == 'P':
-                    if self.single_player:
-                        self.player = Player(
-                            (x, y),
-                            use_brain=False,
-                            asset_scale=self.player_scale,
-                            player_jump_speed=self.player_jump_speed,
-                        )
-                    else:
-                        self.player_collection = PlayerCollection(
-                            (x, y), self.display_surface)
+                    self.player = Player(
+                        (x, y),
+                        asset_scale=self.player_scale,
+                        player_jump_speed=self.player_jump_speed,
+                    )
                 if cell == 'D':
                     hazard = Tile((x, y), tile_size_x, tile_size_y, 'blue')
                     self.hazards.add(hazard)
@@ -182,7 +174,6 @@ class Level:
             if ckpt.rect.colliderect(player.rect):
                 player.is_alive = False
                 player.completed = True
-                player.assign_fitness(ckpt.points)
                 if announce:
                     print("WON")
                 return True
@@ -192,22 +183,19 @@ class Level:
         player = self._unwrap_player(player)
         if player.rect.x <= 0 or player.rect.x >= screen_width or player.rect.y <= 0 or player.rect.y >= screen_height:
             player.is_alive = False
-            player.assign_fitness(0)
             return 'out_of_bounds'
         for hazard in self.hazards.sprites():
             if hasattr(hazard, 'collides_with_rect') and hazard.collides_with_rect(player.rect):
                 player.is_alive = False
-                player.assign_fitness(0)
                 return 'hazard'
             elif hazard.rect.colliderect(player.rect):
                 player.is_alive = False
-                player.assign_fitness(0)
                 return 'hazard'
         return None
 
     def step_single(self, action, jump_pressed=False):
-        if not self.single_player or self.player is None:
-            raise RuntimeError("This level was not initialized for a single player")
+        if self.player is None:
+            raise RuntimeError("This level has no player start tile ('P')")
 
         self.player.update_action(action, jump_pressed)
         self.horizontal_movement_collision(self.player)
@@ -215,28 +203,3 @@ class Level:
         success = self.check_ckpt_dist(self.player, announce=False)
         death_reason = self.is_dead(self.player)
         return success, death_reason
-
-    def run(self):
-        # background
-        self.display_surface.blit(self.background, (0, 0))
-
-        # level tiles
-        if render_blocks:
-            self.tiles.draw(self.display_surface)
-            self.diagonal_tiles.draw(self.display_surface)
-            self.hazards.draw(self.display_surface)
-            self.ckpts.draw(self.display_surface)
-            self.checkpoints.draw(self.display_surface)
-
-        # player
-        num_alive = self.player_collection.update()
-        for player in self.player_collection.players:
-            if player.sprite.is_alive:
-                self.horizontal_movement_collision(player)
-                self.vertical_movement_collision(player)
-                self.check_ckpt_dist(player)
-                self.is_dead(player)
-            player.draw(self.display_surface)
-        if num_alive == 0:
-            self.player_collection.evolve_population(self.level_definition)
-            self.num_iterations += 1
