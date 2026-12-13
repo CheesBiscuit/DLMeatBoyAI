@@ -1,6 +1,7 @@
 import argparse
 import csv
 import statistics
+import sys
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -318,7 +319,43 @@ def training_output_paths(config, resume):
 
 
 def main():
-    args = parse_args()
+    argv = sys.argv[1:]
+    architecture = 'mlp'
+    forwarded_args = []
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument == '--architecture':
+            if index + 1 >= len(argv):
+                raise ValueError('--architecture requires mlp or cnn')
+            architecture = argv[index + 1]
+            index += 2
+            continue
+        if argument.startswith('--architecture='):
+            architecture = argument.split('=', 1)[1]
+            index += 1
+            continue
+        forwarded_args.append(argument)
+        index += 1
+    if architecture not in ('mlp', 'cnn'):
+        raise ValueError("--architecture must be 'mlp' or 'cnn'")
+    if architecture == 'cnn':
+        import train_pixel_dqn
+
+        original_argv = sys.argv
+        try:
+            sys.argv = [original_argv[0], *forwarded_args]
+            train_pixel_dqn.main()
+        finally:
+            sys.argv = original_argv
+        return
+
+    original_argv = sys.argv
+    try:
+        sys.argv = [original_argv[0], *forwarded_args]
+        args = parse_args()
+    finally:
+        sys.argv = original_argv
     if args.validation_interval <= 0:
         raise ValueError("validation-interval must be positive")
     if args.validation_episodes <= 0:
