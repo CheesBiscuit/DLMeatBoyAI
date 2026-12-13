@@ -1,234 +1,141 @@
-# SuperMeatBoyAI
+# SuperMeatBoyAI — MLP and CNN DQN
 
-Code for [this video](https://youtu.be/5BmET_okYVk) on teaching an AI how to play Super Meat Boy using genetic algorithms
+This repository trains and evaluates two Deep Q-Network (DQN) agents to play
+Super Meat Boy-style platform levels:
 
-[Great tutorial](https://www.youtube.com/playlist?list=PLZ1QII7yudbebDQ1Kiqdh1LNz6PavcptO) on how to use genetic algorithms with games in python
+- **MLP-DQN** observes a 375-value vector: 12 normalized player-state values
+  plus an egocentric 11x11x3 semantic tile grid.
+- **CNN-DQN** observes four stacked 84x84 RGB semantic game frames.
 
-## Run modes
+Both agents use six discrete actions, a target network, replay-based learning,
+greedy validation, and PyTorch checkpoints. The game simulation and rendering
+are shared between the two agents.
 
-Each runnable entry point checks that its required libraries can be imported.
-If a library is missing or fails to load, the dependency manager installs its
-declared requirement with pip into the Python environment running the command.
-This may require network access. To install everything up front, run from the
-repository root:
+## Install
+
+Install the dependencies into the Python environment you intend to use:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+On Windows, the equivalent command is:
 
 ```powershell
 py -3 -m pip install -r requirements.txt
 ```
 
-The existing genetic algorithm remains the default:
+## Train
 
-```powershell
-py -3 main.py
+Train the MLP:
+
+```bash
+python train_dqn.py --architecture mlp --level 2 --episodes 10000
 ```
 
-Play manually with the arrow keys or A/D, and Space/Up/W to jump:
+Train the CNN:
 
-```powershell
-py -3 play_manual.py --level 2
+```bash
+python train_dqn.py --architecture cnn --level 2 --episodes 10000 --num-agents 4
 ```
 
-Train the MLP DQN (375-value local-grid observations):
+Training is headless by default. Add `--render` to display the first training
+environment. The CNN trainer can run multiple environment instances with
+`--num-agents`; they share one model and replay buffer.
 
-```powershell
-py -3 train_dqn.py --architecture mlp --level 2
+Start a fresh run by omitting `--resume`. Each fresh run gets its own
+timestamped output directory. Resume the newest run for that model and level
+with:
+
+```bash
+python train_dqn.py --architecture mlp --level 2 --resume
+python train_dqn.py --architecture cnn --level 2 --resume
 ```
 
-Train the CNN DQN (four stacked 84x84 RGB semantic frames):
+You can also pass an explicit `latest.pt` path to `--resume`. Do not resume
+from `best.pt`: it is a compact inference-only checkpoint, while
+`latest.pt` contains the optimizer, replay buffer and training progress.
 
-```powershell
-py -3 train_dqn.py --architecture cnn --level 2 --num-agents 10
+## Evaluate
+
+Evaluate an MLP checkpoint:
+
+```bash
+python evaluate.py --level 2 --episodes 5
 ```
 
-The older `train_pixel_dqn.py` command remains available as an equivalent
-CNN-specific entry point.
+Evaluate a CNN checkpoint:
 
-Training is headless by default. Add `--render` to display every training frame.
-Use `--episodes` and `--max-episode-steps` to override the defaults in
-`dqn_config.py`. DQN checkpoints are stored under
-`checkpoints/dqn/level_<N>/`; CSV statistics and plots go to
-`logs/dqn/level_<N>/`. Training logs record successful completion time in
-simulated seconds (`episode_length / render_fps`). The genetic algorithm
-continues to use its existing `weights/` files.
-
-Every 100 episodes, training evaluates the policy greedily (epsilon zero) on
-10 fixed-seed episodes. It writes `best.pt` only when the validation success
-rate is at least 90%; this compact policy checkpoint is for simulation.
-`latest.pt` remains the full training checkpoint for resuming. Adjust validation
-with `--validation-interval`, `--validation-episodes`, and
-`--minimum-validation-success-rate`. If no policy reaches the threshold, no
-validated `best.pt` is produced.
-Repeated jump actions retrigger on landing (and when a wall jump is available),
-so a greedy policy can keep requesting jumps without relying on epsilon
-exploration to release and press the jump action.
-
-Resume from the latest checkpoint for that level:
-
-```powershell
-py -3 train_dqn.py --level 2 --resume
+```bash
+python evaluate_pixel_dqn.py --level 2 --episodes 5
 ```
 
-Or resume from an explicit checkpoint path:
+Evaluation prefers the newest validated `best.pt` checkpoint for that level.
+If no validated policy exists, it falls back to `latest.pt` and warns that
+the checkpoint has not passed greedy validation. Use `--checkpoint` to
+select a specific checkpoint. CNN evaluation accepts `--device auto|cpu|cuda`
+and `--epsilon` for controlled action randomness.
 
-```powershell
-py -3 train_dqn.py --level 2 --resume checkpoints/dqn/level_2/latest.pt
-```
+## Checkpoints and metrics
 
-Evaluate a trained model with rendering and greedy (epsilon-zero) actions.
-For the MLP, `local_grid` is the only supported vector observation mode. It
-combines the 12 original normalized player-state features with an egocentric
-11x11x3 semantic tile grid (solid terrain, hazards, and the next objective),
-for 375 inputs total. Evaluate it with:
+- MLP checkpoints: `checkpoints/dqn/level_<N>/local_grid/run_<ID>/`
+- CNN checkpoints: `checkpoints/pixel_dqn/level_<N>/run_<ID>/`
+- Training CSVs and plots are written under the corresponding `logs/`
+  directories.
 
-```powershell
-py -3 evaluate.py --level 2 --episodes 5
-```
+`latest.pt` is the resumable training checkpoint. `best.pt` is saved only
+when greedy validation meets the configured success-rate threshold. Training
+records episode reward, length, success, completion time, checkpoints, deaths,
+epsilon and loss.
 
-Evaluation automatically prefers the newest validated `best.pt` for that
-level and observation mode. If none exists, it uses the newest `latest.pt` and
-warns that the policy has not passed greedy validation. An explicit checkpoint
-path can also be passed with `--checkpoint`.
+The MLP accepts only the 375-value `local_grid` observation. The CNN uses
+four stacked semantic RGB frames (solid terrain, hazards, goal, checkpoints
+and player). These input representations are not interchangeable; do not
+load an MLP checkpoint into the CNN or vice versa. Start a fresh run after
+changing reward settings or observation representation.
 
-Choose another level by passing `--level N` to the training, evaluation, or
-manual-play command. The MLP accepts only the 375-value `local_grid` vector
-observation described above. The CNN instead consumes four stacked 84x84 RGB
-semantic game frames. Both use six discrete actions and a target network; the
-MLP uses a two-hidden-layer Q-network, while the CNN uses its convolutional
-network and frame-based replay buffer. Episode limits are truncations, so the
-agent still bootstraps across time limits. Its reward penalizes each step,
-rewards progress toward the goal, and grants a completion bonus for unused
-episode steps. After changing reward settings, train from scratch rather than
-resuming a checkpoint with replay data collected under the old rewards. Model
-checkpoints include the optimizer and training progress for resuming.
+## VSC GPU training with Slurm
 
-The DQN environment recognizes optional `{'type': 'checkpoint', 'x': ..., 'y': ...}`
-objects in a level's `objects` list as one-time intermediate checkpoints. Their
-list order defines the progression order. The current built-in levels do not
-define intermediate checkpoints; their `T` tile is the completion goal.
-The level editor also supports painting `y` tiles (press **Y**) as yellow
-intermediate checkpoints; they are detected by the DQN like object checkpoints.
-
-Raw reward values are configured in `dqn_config.py`: step penalty `-0.01`, death
-penalty `-30`, intermediate checkpoint reward `+200`, final completion reward
-`+1000`, completion speed bonus `+1` per remaining episode step, and distance
-shaping scale `2.0`. All reward components are multiplied by `reward_scale`,
-which defaults to `1.0` for both DQN models. Distance shaping tracks the next
-unvisited checkpoint (then the finish) using the DQN discount factor.
-Checkpoint progress is retained until the episode ends and is reset on the
-next episode; the current game terminates on death rather than respawning
-mid-episode. Training CSVs include
-reward components, deaths, checkpoint progress, target distance, environment
-steps, and simulated completion time. Existing CSV columns are upgraded with
-defaults when resumed. Start fresh rather than resume an older checkpoint when
-changing reward scales; checkpoint loading rejects a mismatched `reward_scale`
-because its replay buffer contains differently scaled transitions. If the
-standard log or checkpoint path already exists, a fresh run uses timestamped
-subdirectories so it does not overwrite that run;
-the checkpoint path is printed and can be passed to `--resume <CHECKPOINT>` to
-continue it later. Checkpoint replacement retries brief file-lock errors,
-which can occur when Windows temporarily scans or reads a checkpoint.
-
-Run the DQN and genetic-algorithm smoke tests with:
-
-```powershell
-py -3 -m unittest discover -s tests
-```
-
-Reset genetic-algorithm weights and MLP-DQN checkpoints with the
-confirmation-based utility:
-
-```powershell
-py -3 reset_progress.py --dry-run
-py -3 reset_progress.py
-```
-
-The utility lists the exact files before confirmation. It leaves training logs,
-CNN-DQN checkpoints, and rendered output untouched. Use `--yes` only when
-running it non-interactively.
-
-Train a separate CNN DQN directly from four stacked 84-by-84 RGB game frames
-(the existing state-based DQN remains unchanged):
-
-```powershell
-py -3 train_pixel_dqn.py --level 2 --num-agents 10
-```
-
-`--num-agents` controls the number of parallel game instances sharing one
-model and replay buffer (default `1`). Add `--render` to display the first
-instance while all instances train. Pixel-model checkpoints and logs are stored
-under `checkpoints/pixel_dqn/level_<N>/run_<ID>/` and
-`logs/pixel_dqn/level_<N>/run_<ID>/`; replay stores individual
-RGB frames rather than duplicated frame stacks to limit memory use. RGB replay
-uses about three times the frame storage of the previous grayscale format;
-grayscale pixel-DQN checkpoints must be retrained because their network inputs
-are incompatible. The model uses CUDA automatically when the installed
-PyTorch build supports it; `--device cpu` and `--device cuda` can override
-selection. If CUDA is unavailable, install a CUDA-enabled PyTorch build for
-your Python and driver using the
-[official PyTorch selector](https://pytorch.org/get-started/locally/).
-Epsilon decays no lower than `0.3` until at least 3 of the latest 20 completed
-episodes show progress (reach the goal/checkpoint or reduce distance to the
-target by at least 10%). It then decays toward the usual `0.05` floor. Tune the
-gate using `--epsilon-progress-floor`, `--epsilon-progress-window`,
-`--epsilon-progress-episodes`, and `--epsilon-progress-distance-fraction`.
-The pixel trainer logs successful completion time in simulated seconds in its
-CSV and console output; the evaluator reports it too. A successful episode
-also earns `completion_speed_bonus * unused_episode_steps`, so faster finishes
-get a larger return. Set `--completion-speed-bonus` to tune this for CNN
-training; changing it requires a fresh run rather than resuming a replay buffer
-with rewards collected under the old bonus.
-Pixel-DQN frames are semantic color masks: black background, white solid
-surfaces/slopes, blue hazards, green goal, yellow intermediate checkpoints,
-and a red player silhouette. The level artwork is excluded so decorative
-background colors do not become model features. Yellow checkpoint cues are
-enlarged in the CNN input so they remain visible after downscaling. Checkpoints
-trained on earlier raw RGB or semantic-mask frames need a fresh run.
-
-Pixel training runs greedy validation every 100 completed training episodes
-and at the end of training, using 10 episodes with exploration disabled. It
-saves a compact `best.pt` policy when the success rate is at least 90%;
-`latest.pt` remains the full checkpoint used to resume training. Configure the
-validation interval, episode count, and success threshold with
-`--validation-interval`, `--validation-episodes`, and
-`--minimum-validation-success-rate`. Pixel evaluation prefers the newest
-validated `best.pt`; if none exists, it uses the newest `latest.pt` and warns
-that the policy has not passed greedy validation.
-
-Resume or evaluate the pixel model with:
-
-```powershell
-py -3 train_pixel_dqn.py --level 2 --resume --device cuda
-py -3 evaluate_pixel_dqn.py --level 2 --episodes 5 --device cuda
-```
-
-Pixel evaluation is greedy by default. To introduce controlled action
-randomness and see alternative routes, pass an exploration probability, for
-example `--epsilon 0.1`.
-
-
-## Training on the VSC GPU cluster
-
-The VS Code Tunnel is an interactive development session; it does not itself
-allocate a GPU for training. For long training runs, submit a Slurm batch job
-from a compute-enabled cluster environment. The repository includes separate
-GPU job scripts for the MLP and CNN:
+A VS Code Tunnel is for interactive development; it does not allocate a GPU
+for long-running training. Submit a Slurm batch job to request a GPU:
 
 ```bash
 sbatch --export=ALL,LEVEL=2,EPISODES=10000 SLURM/train_mlp.slurm
 sbatch --export=ALL,LEVEL=2,EPISODES=10000,NUM_AGENTS=4 SLURM/train_cnn.slurm
 ```
 
-To resume the newest checkpoint for that model and level, add
-`,RESUME=auto` to the `--export` list. The scripts load the PyTorch CUDA and
-matplotlib modules used in the VSC Lab 0 guide, request one GPU, and verify
-that CUDA is available before starting training. They use the course WICE
-account and short-test GPU partition shown in that guide. Before longer runs,
-check current VSC course instructions and change the SBATCH partition and
-wall-time directives to a production GPU partition and time limit available
-to your account; the debug queue is intended for short tests.
+Add `,RESUME=auto` to the export list to resume the latest checkpoint.
+The Slurm scripts load the PyTorch CUDA and matplotlib modules from the VSC
+Lab 0 example, request a GPU and fail before training if CUDA is unavailable.
+They contain the example WICE account and short-test GPU partition from the
+guide. Check the current VSC course instructions and change the partition and
+wall time for longer runs according to the resources available to your account.
 
-See [SLURM/README.md](SLURM/README.md) for setup, submission, monitoring,
-resuming and resource guidance. Do not install a generic PyTorch wheel over
-the cluster's CUDA-enabled PyTorch module. The game environment still runs
-primarily on the CPU, so GPU acceleration applies mainly to neural-network
-computation rather than automatically accelerating every simulation step.
+See [SLURM/README.md](SLURM/README.md) for setup, job monitoring, resource
+guidance and troubleshooting. Environment simulation remains primarily on
+the CPU; the GPU accelerates neural-network computation, not automatically
+every game step.
+
+## Manual play and tests
+
+Play a level with the keyboard:
+
+```bash
+python play_manual.py --level 2
+```
+
+Run the unit tests:
+
+```bash
+python -m unittest discover -s tests
+```
+
+Reset MLP-DQN checkpoints (this does not delete logs or CNN checkpoints):
+
+```bash
+python reset_progress.py --dry-run
+python reset_progress.py
+```
+
+The reset utility lists the files first and asks for confirmation before
+deleting them.
