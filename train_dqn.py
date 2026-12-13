@@ -239,7 +239,11 @@ def save_training_plot(statistics_rows, path):
 
 def parse_args():
     defaults = DQNConfig()
-    parser = argparse.ArgumentParser(description='Train a DQN on a selected level.')
+    parser = argparse.ArgumentParser(description='Train an MLP or CNN DQN on a selected level.')
+    parser.add_argument(
+        '--architecture', choices=('mlp', 'cnn'), default='mlp',
+        help='Model architecture: local-grid MLP or stacked-frame CNN.',
+    )
     parser.add_argument('--level', type=int, default=defaults.level)
     parser.add_argument('--episodes', type=int, default=defaults.episodes)
     parser.add_argument('--max-episode-steps', type=int, default=defaults.max_episode_steps)
