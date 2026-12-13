@@ -190,7 +190,6 @@ class Level:
                 return 'hazard'
             elif hazard.rect.colliderect(player.rect):
                 player.is_alive = False
-                player.assign_fitness(0)
                 return 'hazard'
         return None
 
