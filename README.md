@@ -1,6 +1,7 @@
 # SuperMeatBoyAI — MLP/CNN DQN and PPO
 
-This repository supports four reinforcement-learning experiments:
+This repository trains and evaluates four reinforcement-learning experiments
+for Super Meat Boy-style platform levels:
 
 - **MLP-DQN** observes a 375-value vector: 12 normalized player-state values
   plus an egocentric 11x11x3 semantic tile grid.
@@ -12,6 +13,8 @@ All four use the same six-action game environment and reward design. DQN and PPO
 have separate algorithm-specific agents, configurations, and checkpoints.
 
 ## Install
+
+Install the dependencies into the Python environment you intend to use:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -25,7 +28,7 @@ py -3 -m pip install -r requirements.txt
 
 ## Train
 
-The unified entry point selects the algorithm and architecture:
+Use the unified entry point to select algorithm and architecture:
 
 ```bash
 python train.py --algorithm dqn --architecture mlp --level 2 --episodes 10000
@@ -34,39 +37,99 @@ python train.py --algorithm ppo --architecture mlp --level 2 --episodes 10000
 python train.py --algorithm ppo --architecture cnn --level 2 --episodes 10000
 ```
 
-DQN remains the default, so existing calls to `train_dqn.py` continue to work.
-PPO also has a direct entry point, `train_ppo.py`. Add `--render` to display
-the game. PPO supports `--device auto|cpu|cuda`, `--rollout-steps`,
-`--ppo-epochs`, `--minibatch-size`, and `--learning-rate`.
+DQN remains the default, so the existing `train_dqn.py` commands continue to
+work. The CNN DQN trainer also supports `--num-agents` for parallel game
+instances sharing one model and replay buffer. PPO is also available directly
+through `train_ppo.py`; it accepts `--device auto|cpu|cuda`,
+`--rollout-steps`, `--ppo-epochs`, `--minibatch-size`, and
+`--learning-rate`.
 
+Training is headless by default. Add `--render` to display the game.
 Each fresh run receives its own timestamped output directory. Resume the newest
-run by adding `--resume`, or provide an explicit `latest.pt` path. Do not
-resume from `best.pt`: it is an inference-only validated policy.
+run with `--resume`, or pass an explicit `latest.pt` path. Do not resume from
+`best.pt`: it is an inference-only validated policy.
 
-## Evaluation and checkpoints
+## Evaluate
 
 The existing DQN evaluation scripts remain available:
-`evaluate.py` for MLP-DQN and `evaluate_pixel_dqn.py` for CNN-DQN.
-PPO training runs greedy validation and saves `best.pt` only when the configured
-success-rate threshold is reached. PPO checkpoints are kept separately:
 
-- `checkpoints/mlp_ppo/level_<N>/`
-- `checkpoints/cnn_ppo/level_<N>/`
+```bash
+python evaluate.py --level 2 --episodes 5
+python evaluate_pixel_dqn.py --level 2 --episodes 5
+```
 
-DQN checkpoints remain under `checkpoints/dqn` and `checkpoints/pixel_dqn`.
-Training CSVs and plots are written under the corresponding `logs/` paths.
+PPO training runs greedy validation and saves `best.pt` only when the
+configured success-rate threshold is reached. A dedicated PPO evaluation
+command can be added separately; PPO policies can already be loaded through
+the agent's policy-checkpoint API.
+
+## Checkpoints and metrics
+
+- MLP-DQN: `checkpoints/dqn/level_<N>/local_grid/run_<ID>/`
+- CNN-DQN: `checkpoints/pixel_dqn/level_<N>/run_<ID>/`
+- MLP-PPO: `checkpoints/mlp_ppo/level_<N>/run_<ID>/`
+- CNN-PPO: `checkpoints/cnn_ppo/level_<N>/run_<ID>/`
+
+Training CSVs and plots are written under the corresponding `logs/`
+directories. `latest.pt` is the resumable training checkpoint; `best.pt`
+contains a validated inference policy.
+
+The MLP accepts only the 375-value `local_grid` observation. The CNN uses
+four stacked semantic RGB frames (solid terrain, hazards, goal, checkpoints
+and player). These input representations are not interchangeable; do not load
+an MLP checkpoint into the CNN or vice versa. Start a fresh run after changing
+reward settings or observation representation.
 
 ## Research comparison
 
-Compare the four combinations using the same level, reward settings, training
+Compare the four combinations using the same level, reward settings,
 environment-step budget, evaluation seeds, and greedy evaluation protocol.
 Report success rate, reward, episode length, completion time, and wall-clock
-training time across multiple random seeds. Treat DQN-to-PPO checkpoint transfer
-as a separate experiment, not as a baseline.
+training time across multiple random seeds. Treat DQN-to-PPO checkpoint
+transfer as a separate experiment, not as a baseline.
+
+## VSC GPU training with Slurm
+
+A VS Code Tunnel is for interactive development; it does not allocate a GPU
+for long-running training. Submit a Slurm batch job to request a GPU:
+
+```bash
+sbatch --export=ALL,LEVEL=2,EPISODES=10000 SLURM/train_mlp.slurm
+sbatch --export=ALL,LEVEL=2,EPISODES=10000,NUM_AGENTS=4 SLURM/train_cnn.slurm
+```
+
+Add `,RESUME=auto` to the export list to resume the latest checkpoint.
+The Slurm scripts load the PyTorch CUDA and matplotlib modules from the VSC
+Lab 0 example, request a GPU and fail before training if CUDA is unavailable.
+They contain the example WICE account and short-test GPU partition from the
+guide. Check the current VSC course instructions and change the partition and
+wall time for longer runs according to the resources available to your account.
+
+See [SLURM/README.md](SLURM/README.md) for setup, job monitoring, resource
+guidance and troubleshooting. Environment simulation remains primarily on the
+CPU; the GPU accelerates neural-network computation, not automatically
+every game step.
 
 ## Manual play and tests
 
+Play a level with the keyboard:
+
 ```bash
 python play_manual.py --level 2
+```
+
+Run the unit tests:
+
+```bash
 python -m unittest discover -s tests -v
 ```
+
+Reset MLP-DQN checkpoints (this does not delete logs or CNN checkpoints):
+
+```bash
+python reset_progress.py --dry-run
+python reset_progress.py
+```
+
+The reset utility lists the files first and asks for confirmation before
+deleting them.
