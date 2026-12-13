@@ -1,3 +1,4 @@
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -27,6 +28,20 @@ class UnifiedTrainingCliTests(unittest.TestCase):
             from train import main
             main(['--algorithm', 'ppo', '--architecture', 'cnn', '--episodes', '3'])
             trainer.assert_called_once_with(['--architecture', 'cnn', '--episodes', '3'])
+
+    def test_dispatches_dqn_through_legacy_trainer(self):
+        from train import main
+        original = sys.argv
+        with patch('train_dqn.main') as trainer:
+            try:
+                main(['--algorithm', 'dqn', '--architecture', 'cnn', '--episodes', '3'])
+                self.assertEqual(
+                    sys.argv[1:],
+                    ['--architecture', 'cnn', '--episodes', '3'],
+                )
+                trainer.assert_called_once_with()
+            finally:
+                sys.argv = original
 
 
 if __name__ == '__main__':
