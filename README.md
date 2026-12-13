@@ -28,11 +28,20 @@ Play manually with the arrow keys or A/D, and Space/Up/W to jump:
 py -3 play_manual.py --level 2
 ```
 
-Train the independent DQN:
+Train the MLP DQN (375-value local-grid observations):
 
 ```powershell
-py -3 train_dqn.py --level 2 --observation-mode local_grid
+py -3 train_dqn.py --architecture mlp --level 2
 ```
+
+Train the CNN DQN (four stacked 84x84 RGB semantic frames):
+
+```powershell
+py -3 train_dqn.py --architecture cnn --level 2 --num-agents 10
+```
+
+The older `train_pixel_dqn.py` command remains available as an equivalent
+CNN-specific entry point.
 
 Training is headless by default. Add `--render` to display every training frame.
 Use `--episodes` and `--max-episode-steps` to override the defaults in
