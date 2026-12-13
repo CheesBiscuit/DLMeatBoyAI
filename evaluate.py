@@ -28,9 +28,9 @@ def parse_args():
     return parser.parse_args()
 
 
-def default_checkpoint_path(level, observation_mode='state'):
+def default_checkpoint_path(level, observation_mode='local_grid'):
     level_dir = Path(DQNConfig().checkpoint_dir) / f'level_{level}'
-    if observation_mode != 'state':
+    if observation_mode == 'local_grid':
         level_dir = level_dir / observation_mode
     validated = list(level_dir.glob('run_*/best.pt'))
     root_validated = level_dir / 'best.pt'
