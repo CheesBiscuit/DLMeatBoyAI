@@ -204,3 +204,31 @@ py -3 evaluate_pixel_dqn.py --level 2 --episodes 5 --device cuda
 Pixel evaluation is greedy by default. To introduce controlled action
 randomness and see alternative routes, pass an exploration probability, for
 example `--epsilon 0.1`.
+
+
+## Training on the VSC GPU cluster
+
+The VS Code Tunnel is an interactive development session; it does not itself
+allocate a GPU for training. For long training runs, submit a Slurm batch job
+from a compute-enabled cluster environment. The repository includes separate
+GPU job scripts for the MLP and CNN:
+
+```bash
+sbatch --export=ALL,LEVEL=2,EPISODES=10000 SLURM/train_mlp.slurm
+sbatch --export=ALL,LEVEL=2,EPISODES=10000,NUM_AGENTS=4 SLURM/train_cnn.slurm
+```
+
+To resume the newest checkpoint for that model and level, add
+`,RESUME=auto` to the `--export` list. The scripts load the PyTorch CUDA and
+matplotlib modules used in the VSC Lab 0 guide, request one GPU, and verify
+that CUDA is available before starting training. They use the course WICE
+account and short-test GPU partition shown in that guide. Before longer runs,
+check current VSC course instructions and change the SBATCH partition and
+wall-time directives to a production GPU partition and time limit available
+to your account; the debug queue is intended for short tests.
+
+See [SLURM/README.md](SLURM/README.md) for setup, submission, monitoring,
+resuming and resource guidance. Do not install a generic PyTorch wheel over
+the cluster's CUDA-enabled PyTorch module. The game environment still runs
+primarily on the CPU, so GPU acceleration applies mainly to neural-network
+computation rather than automatically accelerating every simulation step.
