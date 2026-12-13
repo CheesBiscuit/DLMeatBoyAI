@@ -227,8 +227,6 @@ class SMBEnv(gym.Env):
             posinf=1.0,
             neginf=-1.0,
         ).astype(np.float32, copy=False)
-        if self.observation_mode == 'state':
-            return observation
         return np.concatenate((observation, self._get_local_semantic_grid().reshape(-1)))
 
     def _get_local_semantic_grid(self):
