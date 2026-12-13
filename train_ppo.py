@@ -73,6 +73,7 @@ def evaluate_policy(agent, env, architecture, episodes, seed):
             completion_times.append(info['episode_length'] / env.metadata['render_fps'])
     return {
         'episodes': episodes,
+        'seed': seed,
         'successes': successes,
         'success_rate': successes / episodes,
         'average_completion_time_seconds': (
@@ -81,7 +82,7 @@ def evaluate_policy(agent, env, architecture, episodes, seed):
     }
 
 
-def _load_best_validation(path, architecture, config):
+def _load_best_validation(path, architecture, config, validation_seed):
     if not path.exists():
         return None
     checkpoint = torch.load(path, map_location='cpu')
@@ -95,7 +96,10 @@ def _load_best_validation(path, architecture, config):
         != config.completion_speed_bonus
     ):
         return None
-    return checkpoint.get('validation')
+    validation = checkpoint.get('validation')
+    if not isinstance(validation, dict) or validation.get('seed') != validation_seed:
+        return None
+    return validation
 
 
 def should_save_best_observed_policy(validation, best_validation):
@@ -175,9 +179,9 @@ def main(argv=None):
             config=config,
             device=None if args.device == 'auto' else args.device,
         )
-        best_validation = _load_best_validation(best_path, args.architecture, config)
+        best_validation = _load_best_validation(best_path, args.architecture, config, validation_seed)
         best_observed_validation = _load_best_validation(
-            best_observed_path, args.architecture, config
+            best_observed_path, args.architecture, config, validation_seed
         )
         if resume_path is not None:
             checkpoint = agent.load_checkpoint(resume_path)
