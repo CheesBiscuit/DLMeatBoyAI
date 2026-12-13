@@ -94,6 +94,13 @@ and player). These input representations are not interchangeable; do not
 load an MLP checkpoint into the CNN or vice versa. Start a fresh run after
 changing reward settings or observation representation.
 
+## Research comparison
+
+The research plan compares the implemented MLP-DQN and CNN-DQN, and proposes
+a future PPO-CNN experiment. PPO-CNN is not implemented yet. The experimental
+protocol, observation details, comparison controls and reporting requirements
+are documented in [EXPERIMENTAL_SETUP.md](EXPERIMENTAL_SETUP.md).
+
 ## VSC GPU training with Slurm
 
 A VS Code Tunnel is for interactive development; it does not allocate a GPU
