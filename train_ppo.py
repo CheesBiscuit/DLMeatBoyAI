@@ -1,7 +1,6 @@
 """Train an MLP or CNN PPO policy in SMBEnv."""
 import argparse
 import statistics
-import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,7 +8,6 @@ from dependency_manager import ensure_dependencies
 
 ensure_dependencies('gymnasium', 'matplotlib', 'numpy', 'pygame', 'torch')
 
-import numpy as np
 import torch
 
 from ppo_agent import PPOAgent, RolloutBuffer
@@ -45,15 +43,6 @@ def parse_args(argv=None):
     parser.add_argument('--validation-episodes', type=int, default=10)
     parser.add_argument('--minimum-validation-success-rate', type=float, default=0.9)
     return parser.parse_args(argv)
-
-
-def _observation(env, architecture, stack):
-    if architecture == 'cnn':
-        return stack.append(env.get_frame((FRAME_SIZE, FRAME_SIZE))) if stack else (
-            PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
-        )
-    observation, _ = env._last_observation, None
-    return observation
 
 
 def evaluate_policy(agent, env, architecture, episodes, seed):
@@ -121,6 +110,8 @@ def main(argv=None):
         ppo_epochs=args.ppo_epochs,
         minibatch_size=args.minibatch_size,
         learning_rate=args.learning_rate,
+        checkpoint_dir=f'checkpoints/{args.architecture}_ppo',
+        log_dir=f'logs/{args.architecture}_ppo',
     )
     run_dir, checkpoint_path = training_output_paths(config, args.resume)
     resume_path = checkpoint_path if args.resume == 'auto' else (
@@ -172,7 +163,6 @@ def main(argv=None):
         state = stack.frames.copy() if stack is not None else observation
         episode_reward = 0.0
         episode_losses = []
-        episode_kl = []
         episode_length = 0
         rollout = RolloutBuffer()
         while completed_episode < config.episodes:
@@ -191,7 +181,11 @@ def main(argv=None):
             episode_reward += reward
             episode_length += 1
             state = next_state
-            observation = next_observation
+
+            if args.render:
+                env.render()
+                if env.closed:
+                    break
 
             if terminated or truncated:
                 completed_episode += 1
@@ -222,32 +216,30 @@ def main(argv=None):
                 rows.append(episode_stats)
                 write_episode(csv_path, episode_stats)
                 completion = episode_stats['completion_time_seconds']
-                print(
+                summary = (
                     f"Episode {completed_episode}/{config.episodes} | "
                     f"reward {episode_reward:.2f} | steps {episode_length} | "
-                    f"success {episode_stats['success']} | "
-                    f"completion {completion:.2f}s" if completion is not None else
-                    f"Episode {completed_episode}/{config.episodes} | reward {episode_reward:.2f} | steps {episode_length} | success {episode_stats['success']}"
+                    f"success {episode_stats['success']} | completion {completion:.2f}s"
+                    if completion is not None else
+                    f"Episode {completed_episode}/{config.episodes} | "
+                    f"reward {episode_reward:.2f} | steps {episode_length} | "
+                    f"success {episode_stats['success']}"
                 )
-                observation, _ = env.reset(seed=config.seed + completed_episode + 1)
-                stack = PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE))) if args.architecture == 'cnn' else None
-                state = stack.frames.copy() if stack is not None else observation
+                print(summary)
                 episode_reward = 0.0
                 episode_losses = []
-                episode_kl = []
                 episode_length = 0
-            else:
-                observation = next_observation
+                if completed_episode < config.episodes:
+                    observation, _ = env.reset(seed=config.seed + completed_episode + 1)
+                    stack = PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE))) if args.architecture == 'cnn' else None
+                    state = stack.frames.copy() if stack is not None else observation
 
             if len(rollout) >= config.rollout_steps or terminated or truncated:
                 if not terminated and not truncated:
                     rollout.finish_stream(0, agent.value(state))
                 metrics = agent.update(rollout)
                 episode_losses.append(metrics['loss'])
-                episode_kl.append(metrics['approximate_kl'])
                 rollout = RolloutBuffer()
-                if args.render:
-                    env.render()
                 if completed_episode and (
                     completed_episode % config.checkpoint_interval == 0
                 ):

@@ -18,8 +18,14 @@ def main(argv=None):
         from train_ppo import main as train_ppo
         train_ppo(['--architecture', selected.architecture, *remaining])
         return
+
     from train_dqn import main as train_dqn
-    train_dqn(['--architecture', selected.architecture, *remaining])
+    original_argv = sys.argv
+    try:
+        sys.argv = [original_argv[0], '--architecture', selected.architecture, *remaining]
+        train_dqn()
+    finally:
+        sys.argv = original_argv
 
 
 if __name__ == '__main__':
