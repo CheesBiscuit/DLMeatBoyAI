@@ -110,7 +110,6 @@ class SMBEnv(gym.Env):
         self.level = Level(
             lvls[self.level_number - 1],
             self._surface,
-            single_player=True,
             background=background,
             player_scale=self._player_scale_for_level(),
             player_jump_speed=self._jump_speed_for_level(),
