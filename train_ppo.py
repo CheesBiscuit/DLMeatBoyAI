@@ -225,7 +225,8 @@ def main(argv=None):
                 if not terminated and not truncated:
                     rollout.finish_stream(0, agent.value(state))
                 metrics = agent.update(rollout)
-                episode_losses.append(metrics['loss'])
+                if metrics['optimizer_updates'] > 0:
+                    episode_losses.append(metrics['loss'])
                 episode_update_metrics.append(metrics)
                 rollout = RolloutBuffer()
 
@@ -263,7 +264,9 @@ def main(argv=None):
                         default=0.0,
                     ),
                     'ppo_clip_fraction': _mean_update_metric(episode_update_metrics, 'clip_fraction'),
-                    'ppo_epochs_completed': _mean_update_metric(episode_update_metrics, 'epochs_completed'),
+                    'ppo_epochs_completed': sum(
+                        update.get('epochs_completed', 0) for update in episode_update_metrics
+                    ),
                     'ppo_kl_early_stopped': int(any(
                         update.get('kl_early_stopped', False) for update in episode_update_metrics
                     )),
