@@ -4,10 +4,7 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-RESET_TARGETS = (
-    Path('weights'),
-    Path('checkpoints') / 'dqn',
-)
+RESET_TARGETS = (Path('checkpoints') / 'dqn',)
 
 
 def _is_link_or_junction(path):
@@ -64,8 +61,7 @@ def reset_progress_files(files):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Reset genetic-algorithm weights and MLP-DQN checkpoints. "
-            "Logs and pixel-DQN checkpoints are left untouched."
+            "Reset MLP-DQN checkpoints. Logs and CNN-DQN checkpoints are left untouched."
         )
     )
     parser.add_argument(
