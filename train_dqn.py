@@ -38,6 +38,15 @@ CSV_FIELDS = (
     'epsilon',
     'average_loss',
     'minimum_distance_to_goal',
+    'ppo_policy_loss',
+    'ppo_value_loss',
+    'ppo_entropy',
+    'ppo_approximate_kl',
+    'ppo_approximate_kl_max',
+    'ppo_clip_fraction',
+    'ppo_epochs_completed',
+    'ppo_kl_early_stopped',
+    'ppo_optimizer_updates',
 )
 
 INTEGER_FIELDS = {
@@ -48,6 +57,9 @@ INTEGER_FIELDS = {
     'deaths',
     'final_goal_reached',
     'environment_steps',
+    'ppo_epochs_completed',
+    'ppo_kl_early_stopped',
+    'ppo_optimizer_updates',
 }
 STATISTIC_DEFAULTS = {
     'episode': 0,
@@ -69,6 +81,15 @@ STATISTIC_DEFAULTS = {
     'epsilon': 0.0,
     'average_loss': 0.0,
     'minimum_distance_to_goal': 0.0,
+    'ppo_policy_loss': 0.0,
+    'ppo_value_loss': 0.0,
+    'ppo_entropy': 0.0,
+    'ppo_approximate_kl': 0.0,
+    'ppo_approximate_kl_max': 0.0,
+    'ppo_clip_fraction': 0.0,
+    'ppo_epochs_completed': 0,
+    'ppo_kl_early_stopped': 0,
+    'ppo_optimizer_updates': 0,
 }
 
 
