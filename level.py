@@ -189,7 +189,6 @@ class Level:
         for hazard in self.hazards.sprites():
             if hasattr(hazard, 'collides_with_rect') and hazard.collides_with_rect(player.rect):
                 player.is_alive = False
-                player.assign_fitness(0)
                 return 'hazard'
             elif hazard.rect.colliderect(player.rect):
                 player.is_alive = False
