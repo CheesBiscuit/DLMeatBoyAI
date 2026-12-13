@@ -32,14 +32,20 @@ class UnifiedTrainingCliTests(unittest.TestCase):
     def test_dispatches_dqn_through_legacy_trainer(self):
         from train import main
         original = sys.argv
-        with patch('train_dqn.main') as trainer:
+        observed_argv = []
+
+        def capture_argv():
+            observed_argv.extend(sys.argv[1:])
+
+        with patch('train_dqn.main', side_effect=capture_argv) as trainer:
             try:
                 main(['--algorithm', 'dqn', '--architecture', 'cnn', '--episodes', '3'])
                 self.assertEqual(
-                    sys.argv[1:],
+                    observed_argv,
                     ['--architecture', 'cnn', '--episodes', '3'],
                 )
                 trainer.assert_called_once_with()
+                self.assertIs(sys.argv, original)
             finally:
                 sys.argv = original
 

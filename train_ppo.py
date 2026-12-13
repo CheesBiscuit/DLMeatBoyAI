@@ -266,26 +266,6 @@ def main(argv=None):
                     state = stack.frames.copy() if stack is not None else observation
 
         agent.save_checkpoint(checkpoint_path, completed_episode, rows)
-                if completed_episode and (
-                    completed_episode % args.validation_interval == 0
-                    or completed_episode == config.episodes
-                ):
-                    validation = evaluate_policy(
-                        agent, validation_env, args.architecture,
-                        args.validation_episodes, config.seed + 1_000_000,
-                    )
-                    print(
-                        f"Greedy validation @ episode {completed_episode}: "
-                        f"{validation['successes']}/{validation['episodes']} "
-                        f"({validation['success_rate']:.1%})"
-                    )
-                    if should_save_validated_policy(
-                        validation, best_validation,
-                        args.minimum_validation_success_rate,
-                    ):
-                        agent.save_policy_checkpoint(best_path, completed_episode, validation)
-                        best_validation = validation
-        agent.save_checkpoint(checkpoint_path, completed_episode, rows)
     except KeyboardInterrupt:
         if agent is not None:
             agent.save_checkpoint(checkpoint_path, completed_episode, rows)
