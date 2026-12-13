@@ -128,26 +128,6 @@ class Player(pygame.sprite.Sprite):
     def click_jump(self):
         self.jump()
 
-    def get_input(self):
-        keys = pygame.key.get_pressed()
-
-        self.wall_jump_right = False
-        self.wall_jump_left = False
-
-        if self.block_wall_jump > 0:
-            self.block_wall_jump -= 1
-
-        if keys[pygame.K_RIGHT]:
-            self.click_right()
-        elif keys[pygame.K_LEFT]:
-            self.click_left()
-        else:
-            if self.on_ground:
-                self.direction.x = 0
-
-        if keys[pygame.K_SPACE] and (self.on_ground or self.on_left or self.on_right):
-            self.click_jump()
-
     def get_status(self):
         if not self.on_ground and (self.on_left or self.on_right):
             self.status = "wall"
