@@ -31,6 +31,7 @@ class ActorCriticNetworkTests(unittest.TestCase):
         self.assertEqual(tuple(values.shape), (2,))
         self.assertTrue(torch.isfinite(logits).all())
         self.assertTrue(torch.isfinite(values).all())
+        self.assertEqual(network.shared[0].out_features, 512)
 
     def test_policy_logits_define_valid_categorical_distribution(self):
         network = ActorCriticNetwork(

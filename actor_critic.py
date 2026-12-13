@@ -1,6 +1,5 @@
 """Shared actor-critic networks for PPO across vector and pixel observations."""
 
-import torch
 from torch import nn
 
 from feature_extractors import MLPFeatureExtractor, PixelCNNFeatureExtractor
@@ -24,6 +23,7 @@ class ActorCriticNetwork(nn.Module):
         action_count,
         observation_size=None,
         hidden_size=128,
+        cnn_hidden_size=512,
     ):
         super().__init__()
         architecture = str(architecture).lower()
@@ -31,8 +31,8 @@ class ActorCriticNetwork(nn.Module):
             raise ValueError("architecture must be either 'mlp' or 'cnn'")
         if action_count <= 0:
             raise ValueError("action_count must be positive")
-        if hidden_size <= 0:
-            raise ValueError("hidden_size must be positive")
+        if hidden_size <= 0 or cnn_hidden_size <= 0:
+            raise ValueError("hidden sizes must be positive")
 
         self.architecture = architecture
         self.action_count = int(action_count)
@@ -52,7 +52,7 @@ class ActorCriticNetwork(nn.Module):
             self.features = PixelCNNFeatureExtractor()
             # Match the existing pixel-PPO prototype's 512-unit shared layer
             # while reusing the DQN convolutional encoder.
-            shared_size = int(hidden_size) if hidden_size != 128 else 512
+            shared_size = int(cnn_hidden_size)
             self.shared = nn.Sequential(
                 nn.Linear(self.features.output_size, shared_size),
                 nn.ReLU(),
