@@ -280,6 +280,9 @@ def training_output_paths(config, resume):
     """
     base_log_dir = Path(config.log_dir) / f'level_{config.level}'
     base_checkpoint_dir = Path(config.checkpoint_dir) / f'level_{config.level}'
+    if Path(config.checkpoint_dir).name == 'dqn':
+        base_log_dir = base_log_dir / 'local_grid'
+        base_checkpoint_dir = base_checkpoint_dir / 'local_grid'
     base_log_dir.mkdir(parents=True, exist_ok=True)
     base_checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
