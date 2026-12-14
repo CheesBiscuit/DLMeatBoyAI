@@ -136,17 +136,23 @@ class PPOAgent:
 
     def act(self, observation, deterministic=False):
         tensor = self._observation_tensor(observation)
-        with torch.no_grad():
+        with torch.inference_mode():
             logits, values = self.network(tensor)
             distribution = Categorical(logits=logits)
             actions = logits.argmax(dim=-1) if deterministic else distribution.sample()
             log_probs = distribution.log_prob(actions)
-        return int(actions[0].item()), float(log_probs[0].item()), float(values[0].item())
+            # Transfer all three scalars together. Separate .item() calls each
+            # synchronize the device and add avoidable latency to every action.
+            result = torch.stack((
+                actions[0].to(dtype=values.dtype), log_probs[0], values[0]
+            )).cpu().tolist()
+        return int(result[0]), float(result[1]), float(result[2])
 
     def value(self, observation):
-        with torch.no_grad():
+        with torch.inference_mode():
             _, values = self.network(self._observation_tensor(observation))
-        return float(values[0].item())
+            result = values[0].cpu().item()
+        return float(result)
 
     def update(self, rollout):
         observations, actions, old_log_probs, advantages, returns = (
