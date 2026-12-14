@@ -120,6 +120,7 @@ class SMBEnv(gym.Env):
         if not self.level.ckpts.sprites():
             raise ValueError(f"Level {self.level_number} has no goal tile ('T')")
         self._build_masked_static_scene()
+        self._build_static_semantic_grid()
 
     @property
     def player(self):
