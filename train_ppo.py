@@ -40,7 +40,8 @@ def parse_args(argv=None):
     parser.add_argument('--minibatch-size', type=int, default=defaults.minibatch_size)
     parser.add_argument('--learning-rate', type=float, default=defaults.learning_rate)
     parser.add_argument('--validation-interval', type=int, default=100)
-    # The environment is deterministic; one greedy episode per fixed seed is sufficient.\n    parser.add_argument('--validation-episodes', type=int, default=1)
+    # The environment is deterministic; one greedy episode per fixed seed is sufficient.
+    parser.add_argument('--validation-episodes', type=int, default=1)
     parser.add_argument(
         '--validation-seed', type=int, default=None,
         help='Fixed validation seed. Defaults to training seed + 1000000.',
