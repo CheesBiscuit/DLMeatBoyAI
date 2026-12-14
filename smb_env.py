@@ -234,17 +234,41 @@ class SMBEnv(gym.Env):
         ).astype(np.float32, copy=False)
         return np.concatenate((observation, self._get_local_semantic_grid().reshape(-1)))
 
-    def _get_local_semantic_grid(self):
-        """Return an 11x11x3 egocentric tile map around the player.
+    def _build_static_semantic_grid(self):
+        """Precompute immutable solid/slope occupancy in world tile coordinates."""
+        columns = math.ceil(screen_width / tile_size_x)
+        rows = math.ceil(screen_height / tile_size_y)
+        static_grid = np.zeros((rows, columns), dtype=np.float32)
+        for tile in (*self.level.tiles.sprites(), *self.level.diagonal_tiles.sprites()):
+            rect = tile.rect
+            left = max(0, int(rect.left // tile_size_x))
+            right = min(columns - 1, int(max(rect.left, rect.right - 1) // tile_size_x))
+            top = max(0, int(rect.top // tile_size_y))
+            bottom = min(rows - 1, int(max(rect.top, rect.bottom - 1) // tile_size_y))
+            if left <= right and top <= bottom:
+                static_grid[top:bottom + 1, left:right + 1] = 1.0
+        self._static_semantic_grid = static_grid
 
-        Channels: solid terrain (including coarse slope occupancy), hazards,
-        and the next objective (unvisited checkpoint, otherwise the goal).
-        Each channel is binary and aligned to the level's 10px tile grid.
-        """
+    def _get_local_semantic_grid(self):
+        """Return an 11x11x3 egocentric map with cached static terrain."""
         radius = 5
         grid = np.zeros((11, 11, 3), dtype=np.float32)
         center_col = int(self.player.rect.centerx // tile_size_x)
         center_row = int(self.player.rect.centery // tile_size_y)
+
+        world_left, world_top = center_col - radius, center_row - radius
+        world_right, world_bottom = world_left + 11, world_top + 11
+        src_left = max(0, world_left)
+        src_top = max(0, world_top)
+        src_right = min(self._static_semantic_grid.shape[1], world_right)
+        src_bottom = min(self._static_semantic_grid.shape[0], world_bottom)
+        if src_left < src_right and src_top < src_bottom:
+            dst_left, dst_top = src_left - world_left, src_top - world_top
+            grid[
+                dst_top:dst_top + (src_bottom - src_top),
+                dst_left:dst_left + (src_right - src_left),
+                0,
+            ] = self._static_semantic_grid[src_top:src_bottom, src_left:src_right]
 
         def mark_rect(rect, channel):
             left = int(rect.left // tile_size_x)
@@ -260,15 +284,8 @@ class SMBEnv(gym.Env):
                     if 0 <= local_col < 11:
                         grid[local_row, local_col, channel] = 1.0
 
-        for tile in self.level.tiles.sprites():
-            mark_rect(tile.rect, 0)
-        for tile in self.level.diagonal_tiles.sprites():
-            # The coarse grid marks a slope's tile as terrain; precise slope
-            # geometry remains visible to the pixel-based CNN observation.
-            mark_rect(tile.rect, 0)
         for hazard in self.level.hazards.sprites():
             mark_rect(hazard.rect, 1)
-
         _, _, target_rect = self._next_target()
         mark_rect(target_rect, 2)
         return grid
