@@ -35,7 +35,7 @@ def main(argv=None):
     config = PPOConfig(**saved_config) if saved_config else PPOConfig(level=level, max_episode_steps=max_steps)
     if config.level != level:
         raise ValueError("Evaluation level does not match the checkpoint's training level")
-    env = SMBEnv(level=level, max_episode_steps=max_steps, config=config)
+    env = SMBEnv(level=level, max_episode_steps=max_steps, config=config,\n                observation_mode='pixels' if architecture == 'cnn' else 'local_grid')
     agent = PPOAgent(architecture, checkpoint["action_count"],
         observation_size=env.observation_space.shape[0] if architecture == "mlp" else None,
         config=config, device=device)
