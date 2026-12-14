@@ -40,8 +40,11 @@ def parse_args(argv=None):
     parser.add_argument('--minibatch-size', type=int, default=defaults.minibatch_size)
     parser.add_argument('--learning-rate', type=float, default=defaults.learning_rate)
     parser.add_argument('--validation-interval', type=int, default=100)
-    # SMBEnv has no randomness, so greedy validation episodes are identical; 1 is enough.
-    parser.add_argument('--validation-episodes', type=int, default=1)
+    # The environment is deterministic; one greedy episode per fixed seed is sufficient.\n    parser.add_argument('--validation-episodes', type=int, default=1)
+    parser.add_argument(
+        '--validation-seed', type=int, default=None,
+        help='Fixed validation seed. Defaults to training seed + 1000000.',
+    )
     parser.add_argument('--minimum-validation-success-rate', type=float, default=0.9)
     return parser.parse_args(argv)
 
@@ -70,6 +73,7 @@ def evaluate_policy(agent, env, architecture, episodes, seed):
             completion_times.append(info['episode_length'] / env.metadata['render_fps'])
     return {
         'episodes': episodes,
+        'seed': seed,
         'successes': successes,
         'success_rate': successes / episodes,
         'average_completion_time_seconds': (
@@ -78,7 +82,7 @@ def evaluate_policy(agent, env, architecture, episodes, seed):
     }
 
 
-def _load_best_validation(path, architecture, config):
+def _load_best_validation(path, architecture, config, validation_seed):
     if not path.exists():
         return None
     checkpoint = torch.load(path, map_location='cpu')
@@ -92,7 +96,29 @@ def _load_best_validation(path, architecture, config):
         != config.completion_speed_bonus
     ):
         return None
-    return checkpoint.get('validation')
+    validation = checkpoint.get('validation')
+    if not isinstance(validation, dict) or validation.get('seed') != validation_seed:
+        return None
+    return validation
+
+
+def should_save_best_observed_policy(validation, best_validation):
+    """Keep the best greedy policy even before it meets the reliability target."""
+    if best_validation is None:
+        return True
+    if validation['success_rate'] != best_validation['success_rate']:
+        return validation['success_rate'] > best_validation['success_rate']
+    average_time = validation.get('average_completion_time_seconds')
+    best_time = best_validation.get('average_completion_time_seconds')
+    return (
+        average_time is not None
+        and (best_time is None or average_time < best_time)
+    )
+
+
+def _mean_update_metric(updates, key):
+    values = [update[key] for update in updates if key in update]
+    return statistics.fmean(values) if values else 0.0
 
 
 def main(argv=None):
@@ -121,6 +147,7 @@ def main(argv=None):
     if resume_path is not None and resume_path.name == 'best.pt':
         raise ValueError('best.pt is inference-only; resume from latest.pt')
     best_path = checkpoint_path.with_name('best.pt')
+    best_observed_path = checkpoint_path.with_name('best_observed.pt')
     csv_path = run_dir / 'episodes.csv'
     plot_path = run_dir / 'training_metrics.png'
 
@@ -128,6 +155,11 @@ def main(argv=None):
     rows = []
     completed_episode = 0
     best_validation = None
+    best_observed_validation = None
+    validation_seed = (
+        config.seed + 1_000_000 if args.validation_seed is None
+        else args.validation_seed
+    )
     try:
         env = SMBEnv(
             level=config.level,
@@ -147,7 +179,10 @@ def main(argv=None):
             config=config,
             device=None if args.device == 'auto' else args.device,
         )
-        best_validation = _load_best_validation(best_path, args.architecture, config)
+        best_validation = _load_best_validation(best_path, args.architecture, config, validation_seed)
+        best_observed_validation = _load_best_validation(
+            best_observed_path, args.architecture, config, validation_seed
+        )
         if resume_path is not None:
             checkpoint = agent.load_checkpoint(resume_path)
             completed_episode = int(checkpoint['episode'])
@@ -164,27 +199,21 @@ def main(argv=None):
         state = stack.frames.copy() if stack is not None else observation
         episode_reward = 0.0
         episode_losses = []
+        episode_update_metrics = []
         episode_length = 0
         rollout = RolloutBuffer()
-        previous_index = None  # last non-final transition, awaiting V(next state)
         while completed_episode < config.episodes:
             action, log_probability, value = agent.act(state)
-            if previous_index is not None:
-                # V(s_t) from this act() call is the bootstrap for transition t-1
-                rollout.set_next_value(0, previous_index, value)
             next_observation, reward, terminated, truncated, info = env.step(action)
             next_state = (
                 stack.append(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
                 if stack is not None else next_observation
             )
-            # Only a truncated step needs an explicit bootstrap here; terminated steps
-            # bootstrap to 0 inside add(), and ordinary steps are filled in on the next act().
-            bootstrap = agent.value(next_state) if truncated else None
-            index = rollout.add(
+            bootstrap = 0.0 if terminated else agent.value(next_state)
+            rollout.add(
                 0, state, action, log_probability, value, reward,
                 terminated, truncated, next_value=bootstrap,
             )
-            previous_index = None if (terminated or truncated) else index
             agent.environment_steps += 1
             episode_reward += reward
             episode_length += 1
@@ -195,15 +224,15 @@ def main(argv=None):
                 if env.closed:
                     break
 
-            # Update only when the rollout is full. Episodes may span rollouts and several
-            # episodes may share one: RolloutBuffer's terminated/done flags stop GAE at
-            # episode boundaries. (Updating at every episode end gave ~30-sample batches.)
-            if len(rollout) >= config.rollout_steps:
-                rollout.finish_stream(0, agent.value(state))
+            rollout_ready = len(rollout) >= config.rollout_steps or terminated or truncated
+            if rollout_ready:
+                if not terminated and not truncated:
+                    rollout.finish_stream(0, agent.value(state))
                 metrics = agent.update(rollout)
-                episode_losses.append(metrics['loss'])
+                if metrics['optimizer_updates'] > 0:
+                    episode_losses.append(metrics['loss'])
+                episode_update_metrics.append(metrics)
                 rollout = RolloutBuffer()
-                previous_index = None
 
             if terminated or truncated:
                 completed_episode += 1
@@ -230,6 +259,24 @@ def main(argv=None):
                     'epsilon': 0.0,
                     'average_loss': statistics.fmean(episode_losses) if episode_losses else 0.0,
                     'minimum_distance_to_goal': info.get('minimum_distance_to_goal', 0.0),
+                    'ppo_policy_loss': _mean_update_metric(episode_update_metrics, 'policy_loss'),
+                    'ppo_value_loss': _mean_update_metric(episode_update_metrics, 'value_loss'),
+                    'ppo_entropy': _mean_update_metric(episode_update_metrics, 'entropy'),
+                    'ppo_approximate_kl': _mean_update_metric(episode_update_metrics, 'approximate_kl'),
+                    'ppo_approximate_kl_max': max(
+                        (update.get('approximate_kl_max', 0.0) for update in episode_update_metrics),
+                        default=0.0,
+                    ),
+                    'ppo_clip_fraction': _mean_update_metric(episode_update_metrics, 'clip_fraction'),
+                    'ppo_epochs_completed': sum(
+                        update.get('epochs_completed', 0) for update in episode_update_metrics
+                    ),
+                    'ppo_kl_early_stopped': int(any(
+                        update.get('kl_early_stopped', False) for update in episode_update_metrics
+                    )),
+                    'ppo_optimizer_updates': sum(
+                        update.get('optimizer_updates', 0) for update in episode_update_metrics
+                    ),
                 }
                 rows.append(episode_stats)
                 write_episode(csv_path, episode_stats)
@@ -246,6 +293,7 @@ def main(argv=None):
                 print(summary)
                 episode_reward = 0.0
                 episode_losses = []
+                episode_update_metrics = []
                 episode_length = 0
 
                 if completed_episode % config.checkpoint_interval == 0:
@@ -256,19 +304,31 @@ def main(argv=None):
                 ):
                     validation = evaluate_policy(
                         agent, validation_env, args.architecture,
-                        args.validation_episodes, config.seed + 1_000_000,
+                        args.validation_episodes, validation_seed,
                     )
                     print(
                         f"Greedy validation @ episode {completed_episode}: "
                         f"{validation['successes']}/{validation['episodes']} "
                         f"({validation['success_rate']:.1%})"
                     )
+                    if should_save_best_observed_policy(
+                        validation, best_observed_validation
+                    ):
+                        agent.save_policy_checkpoint(
+                            best_observed_path, completed_episode, validation
+                        )
+                        best_observed_validation = validation
+                        print(
+                            f"New best observed greedy policy saved: "
+                            f"{validation['success_rate']:.1%} -> {best_observed_path}"
+                        )
                     if should_save_validated_policy(
                         validation, best_validation,
                         args.minimum_validation_success_rate,
                     ):
                         agent.save_policy_checkpoint(best_path, completed_episode, validation)
                         best_validation = validation
+                        print(f"Reliability-threshold policy saved: {best_path}")
 
                 if completed_episode < config.episodes:
                     observation, _ = env.reset(seed=config.seed + completed_episode + 1)
