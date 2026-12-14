@@ -60,6 +60,22 @@ Behavioral-cloning accuracy measures agreement with DQN labels, not game compete
 
 The collector refuses to save an empty dataset. If DQN has not learned to finish the selected level, there are no successful trajectories to imitate: improve and validate DQN first. Many repeated demonstrations from one deterministic policy may have little diversity; use several independently trained DQN checkpoints/seeds and combine their successful episodes in a future dataset-aggregation step if needed.
 
+## Poster-ready metrics and plots
+
+Each DQN/PPO training run refreshes its training dashboard every 25 episodes
+(default; override with `--plot-interval`). The dashboard includes a moving
+training success rate, reward trends, deaths/checkpoints, loss and successful
+episode completion times. BC training saves an epoch-level CSV and a graph of
+training/validation cross-entropy and action-prediction accuracy.
+
+For the poster's method comparison, run greedy evaluation for every policy
+using the same level and held-out seed list. Each evaluator writes per-episode
+CSV metrics. Then use `plot_poster_comparison.py` to produce the completion
+rate and median successful completion-time charts. Do not compare exploratory
+DQN training success directly with greedy PPO/BC evaluation: the final comparison
+must use greedy evaluation results for all methods. Report the number of
+successful episodes alongside completion time.
+
 ## Artifact hygiene
 
 Keep large .npz datasets and model checkpoints out of Git. The source checkpoint path, level, seed, architecture, episode IDs and episode lengths are stored in the dataset file. Preserve command lines and seed lists alongside experiment results.
