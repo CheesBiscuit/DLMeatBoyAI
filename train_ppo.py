@@ -160,11 +160,13 @@ def main(argv=None):
             render_mode='human' if args.render else None,
             max_episode_steps=config.max_episode_steps,
             config=config,
+            observation_mode='pixels' if args.architecture == 'cnn' else 'local_grid',
         )
         validation_env = SMBEnv(
             level=config.level,
             max_episode_steps=config.max_episode_steps,
             config=config,
+            observation_mode='pixels' if args.architecture == 'cnn' else 'local_grid',
         )
         agent = PPOAgent(
             args.architecture,
