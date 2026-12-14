@@ -23,7 +23,8 @@ def main(argv=None):
     if args.episodes <= 0 or not 0 <= args.epsilon <= 1:
         raise ValueError("episodes must be positive and epsilon must be in [0, 1]")
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    env = SMBEnv(level=args.level, max_episode_steps=args.max_episode_steps,\n                observation_mode='pixels' if args.architecture == 'cnn' else 'local_grid')
+    env = SMBEnv(level=args.level, max_episode_steps=args.max_episode_steps,
+                observation_mode='pixels' if args.architecture == 'cnn' else 'local_grid')
     try:
         config = DQNConfig(level=args.level, max_episode_steps=args.max_episode_steps)
         if args.architecture == "mlp":
