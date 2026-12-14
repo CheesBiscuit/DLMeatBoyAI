@@ -32,7 +32,7 @@ def parse_args(argv=None):
     parser.add_argument('--episodes', type=int, default=defaults.episodes)
     parser.add_argument('--max-episode-steps', type=int, default=defaults.max_episode_steps)
     parser.add_argument('--seed', type=int, default=defaults.seed)
-    parser.add_argument('--resume', nargs='?', const='auto', default=None)
+    parser.add_argument('--resume', nargs='?', const='auto', default=None)\n    parser.add_argument('--initialize-from-bc', type=Path, default=None,\n                        help='Initialize the PPO actor-critic network from a behavioral-cloning checkpoint.')
     parser.add_argument('--render', action='store_true')
     parser.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default='auto')
     parser.add_argument('--rollout-steps', type=int, default=defaults.rollout_steps)
@@ -179,6 +179,18 @@ def main(argv=None):
             config=config,
             device=None if args.device == 'auto' else args.device,
         )
+        if args.initialize_from_bc is not None:
+            if resume_path is not None:
+                raise ValueError('--initialize-from-bc cannot be combined with --resume')
+            bc_checkpoint = torch.load(args.initialize_from_bc, map_location=agent.device, weights_only=False)
+            if bc_checkpoint.get('checkpoint_type') != 'behavioral_cloning_policy':
+                raise ValueError('Initialization file is not a behavioral-cloning policy')
+            if bc_checkpoint.get('architecture') != args.architecture:
+                raise ValueError('Behavioral-cloning architecture does not match PPO')
+            if int(bc_checkpoint.get('action_count', -1)) != env.action_space.n:
+                raise ValueError('Behavioral-cloning action count does not match the environment')
+            agent.network.load_state_dict(bc_checkpoint['network'])
+            print(f'Initialized PPO actor-critic from behavioral cloning: {args.initialize_from_bc}')
         best_validation = _load_best_validation(best_path, args.architecture, config, validation_seed)
         best_observed_validation = _load_best_validation(
             best_observed_path, args.architecture, config, validation_seed
