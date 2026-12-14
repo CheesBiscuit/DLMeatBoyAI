@@ -63,3 +63,8 @@ The collector refuses to save an empty dataset. If DQN has not learned to finish
 ## Artifact hygiene
 
 Keep large .npz datasets and model checkpoints out of Git. The source checkpoint path, level, seed, architecture, episode IDs and episode lengths are stored in the dataset file. Preserve command lines and seed lists alongside experiment results.
+
+
+## Runtime notes
+
+For CNN runs, the environment uses pixel-only observation mode so it does not calculate the unused 375-value MLP observation on each step. Static terrain silhouettes are cached at level construction, and the frame-resize surface is reused. For MLP runs, static terrain occupancy for the local semantic grid is precomputed once per level; only moving hazards and the current objective are projected each step. Leave `--render` off for training throughput. These changes do not skip game simulation steps or alter the reward function.
