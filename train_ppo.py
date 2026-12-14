@@ -40,7 +40,8 @@ def parse_args(argv=None):
     parser.add_argument('--minibatch-size', type=int, default=defaults.minibatch_size)
     parser.add_argument('--learning-rate', type=float, default=defaults.learning_rate)
     parser.add_argument('--validation-interval', type=int, default=100)
-    parser.add_argument('--validation-episodes', type=int, default=10)
+    # SMBEnv has no randomness, so greedy validation episodes are identical; 1 is enough.
+    parser.add_argument('--validation-episodes', type=int, default=1)
     parser.add_argument('--minimum-validation-success-rate', type=float, default=0.9)
     return parser.parse_args(argv)
 
@@ -165,18 +166,25 @@ def main(argv=None):
         episode_losses = []
         episode_length = 0
         rollout = RolloutBuffer()
+        previous_index = None  # last non-final transition, awaiting V(next state)
         while completed_episode < config.episodes:
             action, log_probability, value = agent.act(state)
+            if previous_index is not None:
+                # V(s_t) from this act() call is the bootstrap for transition t-1
+                rollout.set_next_value(0, previous_index, value)
             next_observation, reward, terminated, truncated, info = env.step(action)
             next_state = (
                 stack.append(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
                 if stack is not None else next_observation
             )
-            bootstrap = 0.0 if terminated else agent.value(next_state)
-            rollout.add(
+            # Only a truncated step needs an explicit bootstrap here; terminated steps
+            # bootstrap to 0 inside add(), and ordinary steps are filled in on the next act().
+            bootstrap = agent.value(next_state) if truncated else None
+            index = rollout.add(
                 0, state, action, log_probability, value, reward,
                 terminated, truncated, next_value=bootstrap,
             )
+            previous_index = None if (terminated or truncated) else index
             agent.environment_steps += 1
             episode_reward += reward
             episode_length += 1
@@ -187,13 +195,15 @@ def main(argv=None):
                 if env.closed:
                     break
 
-            rollout_ready = len(rollout) >= config.rollout_steps or terminated or truncated
-            if rollout_ready:
-                if not terminated and not truncated:
-                    rollout.finish_stream(0, agent.value(state))
+            # Update only when the rollout is full. Episodes may span rollouts and several
+            # episodes may share one: RolloutBuffer's terminated/done flags stop GAE at
+            # episode boundaries. (Updating at every episode end gave ~30-sample batches.)
+            if len(rollout) >= config.rollout_steps:
+                rollout.finish_stream(0, agent.value(state))
                 metrics = agent.update(rollout)
                 episode_losses.append(metrics['loss'])
                 rollout = RolloutBuffer()
+                previous_index = None
 
             if terminated or truncated:
                 completed_episode += 1

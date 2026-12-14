@@ -20,9 +20,9 @@ class PPOConfig:
     cnn_hidden_size: int = 512
     gradient_clip: float = 0.5
 
-    rollout_steps: int = 128
+    rollout_steps: int = 2048
     ppo_epochs: int = 4
-    minibatch_size: int = 64
+    minibatch_size: int = 256
     clip_epsilon: float = 0.2
     gae_lambda: float = 0.95
     value_loss_coefficient: float = 0.5
