@@ -37,7 +37,10 @@ Initialize PPO from the BC policy. The PPO optimizer is newly created; PPO does 
 
 ```bash
 python train.py --algorithm ppo --architecture cnn --level 1 --episodes 10000 --initialize-from-bc checkpoints/behavioral_cloning/level1_cnn.pt
+python evaluate_ppo.py --checkpoint checkpoints/cnn_ppo/level_1/run_<RUN_ID>/best_observed.pt --episodes 50 --seed 9000 --output evaluation/bc_ppo_seed0.csv
 ```
+
+Run the same evaluator on a scratch-PPO checkpoint using the same `--seed`, `--episodes` and level. The evaluator writes per-episode CSV rows and reports completion rate, mean/median/best successful completion time, reward and deaths.
 
 For MLP, replace cnn with mlp and use a validated MLP-DQN checkpoint under checkpoints/dqn/level_1/local_grid/.
 
