@@ -20,6 +20,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description='Evaluate a trained DQN.')
     parser.add_argument('--level', type=int, default=DQNConfig().level)
     parser.add_argument('--episodes', type=int, default=5)
+    parser.add_argument('--seed', type=int, default=None, help='First evaluation seed; defaults to checkpoint seed + 1.')
     parser.add_argument('--max-episode-steps', type=int, default=None)
     parser.add_argument('--checkpoint', type=Path, default=None)
     parser.add_argument('--output', type=Path, default=Path('evaluation/dqn_mlp_evaluation.csv'))
@@ -67,6 +68,7 @@ def main():
         if key in config_fields
     }
     config = replace(DQNConfig(**saved_config), level=args.level)
+    evaluation_seed = config.seed + 1 if args.seed is None else args.seed
     max_episode_steps = (
         config.max_episode_steps
         if args.max_episode_steps is None
@@ -111,7 +113,7 @@ def main():
     rows = []
     try:
         for episode in range(1, args.episodes + 1):
-            state, _ = env.reset(seed=config.seed + episode)
+            state, _ = env.reset(seed=evaluation_seed + episode - 1)
             episode_reward = 0.0
             terminated = False
             truncated = False
@@ -130,7 +132,7 @@ def main():
             completion_time = info['episode_length'] / env.metadata['render_fps'] if info['success'] else None
             if completion_time is not None:
                 completion_times.append(completion_time)
-            rows.append({'episode': episode, 'seed': config.seed + episode,
+            rows.append({'episode': episode, 'seed': evaluation_seed + episode - 1,
                 'success': int(bool(info['success'])), 'completion_time_seconds': completion_time or '',
                 'episode_length': info['episode_length'], 'reward': episode_reward,
                 'deaths': info.get('deaths', 0), 'checkpoints_reached': info.get('checkpoints_reached', 0)})
