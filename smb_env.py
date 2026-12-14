@@ -55,10 +55,10 @@ class SMBEnv(gym.Env):
         self.max_episode_steps = max_episode_steps
         self.config = config or DQNConfig()
         self.observation_mode = observation_mode or self.config.observation_mode
-        if self.observation_mode != 'local_grid':
-            raise ValueError("observation_mode must be 'local_grid'")
+        if self.observation_mode not in ('local_grid', 'pixels'):
+            raise ValueError("observation_mode must be 'local_grid' or 'pixels'")
         self.action_space = spaces.Discrete(len(ACTION_NAMES))
-        observation_size = 12 + 11 * 11 * 3
+        observation_size = 12 + 11 * 11 * 3 if self.observation_mode == 'local_grid' else 1
         self.observation_space = spaces.Box(
             low=-1.0, high=1.0, shape=(observation_size,), dtype=np.float32
         )
@@ -91,6 +91,7 @@ class SMBEnv(gym.Env):
             pygame.display.set_caption('Super Meat Boy DQN')
 
         self._build_level()
+        self._frame_surfaces = {}
 
     def _background_for_level(self, level_number):
         if level_number not in self._backgrounds:
@@ -118,6 +119,7 @@ class SMBEnv(gym.Env):
             raise ValueError(f"Level {self.level_number} has no player start tile ('P')")
         if not self.level.ckpts.sprites():
             raise ValueError(f"Level {self.level_number} has no goal tile ('T')")
+        self._build_masked_static_scene()
 
     @property
     def player(self):
@@ -199,6 +201,10 @@ class SMBEnv(gym.Env):
         return nearest
 
     def _get_observation(self):
+        if self.observation_mode == 'pixels':
+            # Pixel agents obtain visual state through get_frame; skip the unused
+            # local-grid calculation on every environment step.
+            return np.zeros(1, dtype=np.float32)
         player = self.player
         dx = (self.goal_rect.centerx - player.rect.centerx) / screen_width
         dy = (self.goal_rect.centery - player.rect.centery) / screen_height
@@ -426,21 +432,30 @@ class SMBEnv(gym.Env):
             raise ValueError("Frame size must contain two positive integers")
 
         self._draw_masked_scene()
-        scaled_surface = pygame.transform.scale(self._surface, size)
+        scaled_surface = self._frame_surfaces.get(size)
+        if scaled_surface is None:
+            scaled_surface = pygame.Surface(size)
+            self._frame_surfaces[size] = scaled_surface
+        pygame.transform.scale(self._surface, size, scaled_surface)
         rgb = pygame.surfarray.array3d(scaled_surface).transpose(1, 0, 2)
         return rgb.copy()
 
-    def _draw_masked_scene(self):
-        self._surface.fill(MASK_BACKGROUND)
+    def _build_masked_static_scene(self):
+        """Rasterize immutable terrain once; only dynamic objects are drawn per frame."""
+        self._masked_static_surface = pygame.Surface((screen_width, screen_height))
+        self._masked_static_surface.fill(MASK_BACKGROUND)
         for tile in self.level.tiles:
-            pygame.draw.rect(self._surface, MASK_SOLID, tile.rect)
+            pygame.draw.rect(self._masked_static_surface, MASK_SOLID, tile.rect)
         for tile in self.level.diagonal_tiles:
             mask = pygame.mask.from_surface(tile.image)
             silhouette = mask.to_surface(
                 setcolor=MASK_SOLID,
                 unsetcolor=(*MASK_BACKGROUND, 0),
             )
-            self._surface.blit(silhouette, tile.rect)
+            self._masked_static_surface.blit(silhouette, tile.rect)
+
+    def _draw_masked_scene(self):
+        self._surface.blit(self._masked_static_surface, (0, 0))
         for hazard in self.level.hazards:
             pygame.draw.rect(self._surface, MASK_HAZARD, hazard.rect)
         for goal in self.level.ckpts:
