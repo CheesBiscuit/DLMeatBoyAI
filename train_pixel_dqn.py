@@ -99,6 +99,7 @@ def parse_args():
     parser.add_argument('--resume', nargs='?', const='auto', default=None)
     parser.add_argument('--render', action='store_true')
     parser.add_argument('--seed', type=int, default=defaults.seed)
+    parser.add_argument('--plot-interval', type=int, default=25, help='Refresh training plots every N completed episodes.')
     parser.add_argument('--replay-capacity', type=int, default=10_000)
     parser.add_argument('--batch-size', type=int, default=32)
     parser.add_argument('--learning-starts', type=int, default=1_000)
@@ -153,6 +154,8 @@ def main():
         raise ValueError("--num-agents must be positive")
     if args.validation_interval <= 0:
         raise ValueError("validation-interval must be positive")
+    if args.plot_interval <= 0:
+        raise ValueError("plot-interval must be positive")
     if args.validation_episodes <= 0:
         raise ValueError("validation-episodes must be positive")
     if not 0.0 <= args.minimum_validation_success_rate <= 1.0:
@@ -341,6 +344,8 @@ def main():
                 }
                 statistics_rows.append(episode_stats)
                 write_episode(csv_path, episode_stats)
+                if completed_episode % args.plot_interval == 0:
+                    save_training_plot(statistics_rows, plot_path)
                 completion_time = episode_stats['completion_time_seconds']
                 completion_time_text = (
                     f'{completion_time:.2f}s'

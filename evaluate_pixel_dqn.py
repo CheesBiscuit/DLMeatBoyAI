@@ -1,4 +1,5 @@
 import argparse
+import csv
 import statistics
 from dataclasses import fields, replace
 from pathlib import Path
@@ -20,8 +21,10 @@ def parse_args():
     )
     parser.add_argument('--level', type=int, default=DQNConfig().level)
     parser.add_argument('--episodes', type=int, default=5)
+    parser.add_argument('--seed', type=int, default=None, help='First evaluation seed; defaults to checkpoint seed + 1.')
     parser.add_argument('--max-episode-steps', type=int, default=None)
     parser.add_argument('--checkpoint', type=Path, default=None)
+    parser.add_argument('--output', type=Path, default=Path('evaluation/dqn_cnn_evaluation.csv'))
     parser.add_argument(
         '--epsilon',
         type=float,
@@ -73,6 +76,7 @@ def main():
     }
     config = replace(DQNConfig(**saved_config), level=args.level)
     max_episode_steps = args.max_episode_steps or config.max_episode_steps
+    evaluation_seed = config.seed + 1 if args.seed is None else args.seed
     env = SMBEnv(
         level=args.level,
         render_mode='human',
@@ -107,9 +111,10 @@ def main():
     lengths = []
     successes = []
     completion_times = []
+    rows = []
     try:
         for episode in range(1, args.episodes + 1):
-            env.reset(seed=config.seed + episode)
+            env.reset(seed=evaluation_seed + episode - 1)
             stack = PixelFrameStack(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
             state = stack.frames.copy()
             episode_reward = 0.0
@@ -132,6 +137,10 @@ def main():
             )
             if completion_time is not None:
                 completion_times.append(completion_time)
+            rows.append({'episode': episode, 'seed': evaluation_seed + episode - 1,
+                'success': int(bool(info['success'])), 'completion_time_seconds': completion_time or '',
+                'episode_length': info['episode_length'], 'reward': episode_reward,
+                'deaths': info.get('deaths', 0), 'checkpoints_reached': info.get('checkpoints_reached', 0)})
             completion_time_text = (
                 f'{completion_time:.2f}s'
                 if completion_time is not None
@@ -145,6 +154,12 @@ def main():
     finally:
         env.close()
 
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open('w', newline='', encoding='utf-8') as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Evaluation CSV: {args.output}")
     print(f"Success rate: {sum(successes) / len(successes):.1%}")
     print(f"Average episode length: {statistics.fmean(lengths):.1f} steps")
     print(f"Average reward: {statistics.fmean(rewards):.2f}")

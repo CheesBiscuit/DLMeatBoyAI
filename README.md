@@ -133,3 +133,49 @@ python reset_progress.py
 
 The reset utility lists the files first and asks for confirmation before
 deleting them.
+
+
+## Proposal research pipeline: DQN → behavioral cloning → PPO
+
+The proposal's sequential-learning experiment is implemented in the research branch. First train a DQN policy, collect successful trajectories, train a supervised behavioral-cloning policy, and initialize PPO from that policy:
+
+```bash
+python collect_demonstrations.py --architecture cnn --level 1 --checkpoint checkpoints/pixel_dqn/level_1/run_<RUN_ID>/best.pt --episodes 500 --output data/demonstrations/level1_cnn.npz
+python train_bc.py --dataset data/demonstrations/level1_cnn.npz --output checkpoints/behavioral_cloning/level1_cnn.pt
+python evaluate_bc.py --checkpoint checkpoints/behavioral_cloning/level1_cnn.pt --level 1 --episodes 50
+python train.py --algorithm ppo --architecture cnn --level 1 --initialize-from-bc checkpoints/behavioral_cloning/level1_cnn.pt
+python evaluate_ppo.py --checkpoint checkpoints/cnn_ppo/level_1/run_<RUN_ID>/best_observed.pt --episodes 50 --seed 9000
+```
+
+The collector retains successful episodes only and records source-checkpoint metadata. Behavioral cloning supports both MLP and CNN observations. PPO initialization loads the complete actor-critic weights from BC and creates a fresh PPO optimizer; subsequent learning uses PPO's on-policy updates. See [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md) for the full protocol, fair baselines, metrics, and limitations.
+
+
+## Poster graphs
+
+DQN (MLP/CNN) and PPO training runs refresh `training_metrics.png` every 25
+episodes by default (configurable with `--plot-interval`). The CSV episode log
+is retained beside the figure. Behavioral cloning writes
+`<output>_metrics.csv` and `<output>_training.png` during training, showing
+training/validation loss and action-prediction accuracy.
+
+Greedy evaluation scripts save per-episode CSVs. After evaluating the methods
+with the same level and held-out seed list, create the poster comparison charts:
+
+```bash
+python plot_poster_comparison.py \
+  --evaluation DQN=evaluation/dqn_cnn_evaluation.csv \
+  --evaluation PPO=evaluation/ppo_evaluation.csv \
+  --evaluation BC=evaluation/bc_evaluation.csv \
+  --evaluation DQN-BC-PPO=evaluation/bc_ppo_seed0.csv
+```
+
+This creates `poster_success_rate.png`, `poster_completion_time.png`, and
+`poster_summary.csv` under `poster_graphs/`. Completion time is calculated
+only over successful episodes; the summary also reports the number of successes.
+Use greedy evaluation CSVs, not exploratory training episodes, for the poster's
+final method comparison. The BC training accuracy graph measures action
+imitation, not game completion.
+
+## Faster CNN rollouts
+
+CNN workflows now request the pixel-only environment observation mode. This avoids computing the unused 375-value local-grid observation on every step. Static terrain masks and the MLP semantic terrain grid are precomputed when a level is loaded, and the 84×84 scaling surface is reused between frames. Keep rendering disabled during training (the default); enabling `--render` intentionally limits the loop to the display frame rate.

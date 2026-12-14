@@ -1,4 +1,5 @@
 import argparse
+import csv
 import statistics
 import time
 from dataclasses import fields, replace
@@ -19,8 +20,10 @@ def parse_args():
     parser = argparse.ArgumentParser(description='Evaluate a trained DQN.')
     parser.add_argument('--level', type=int, default=DQNConfig().level)
     parser.add_argument('--episodes', type=int, default=5)
+    parser.add_argument('--seed', type=int, default=None, help='First evaluation seed; defaults to checkpoint seed + 1.')
     parser.add_argument('--max-episode-steps', type=int, default=None)
     parser.add_argument('--checkpoint', type=Path, default=None)
+    parser.add_argument('--output', type=Path, default=Path('evaluation/dqn_mlp_evaluation.csv'))
     parser.add_argument(
         '--observation-mode', choices=('local_grid',), default='local_grid',
         help='Select the checkpoint family when --checkpoint is not supplied.',
@@ -65,6 +68,7 @@ def main():
         if key in config_fields
     }
     config = replace(DQNConfig(**saved_config), level=args.level)
+    evaluation_seed = config.seed + 1 if args.seed is None else args.seed
     max_episode_steps = (
         config.max_episode_steps
         if args.max_episode_steps is None
@@ -106,9 +110,10 @@ def main():
     lengths = []
     successes = []
     completion_times = []
+    rows = []
     try:
         for episode in range(1, args.episodes + 1):
-            state, _ = env.reset(seed=config.seed + episode)
+            state, _ = env.reset(seed=evaluation_seed + episode - 1)
             episode_reward = 0.0
             terminated = False
             truncated = False
@@ -124,8 +129,13 @@ def main():
             rewards.append(episode_reward)
             lengths.append(info['episode_length'])
             successes.append(info['success'])
-            if info['success']:
-                completion_times.append(info['episode_length'] / env.metadata['render_fps'])
+            completion_time = info['episode_length'] / env.metadata['render_fps'] if info['success'] else None
+            if completion_time is not None:
+                completion_times.append(completion_time)
+            rows.append({'episode': episode, 'seed': evaluation_seed + episode - 1,
+                'success': int(bool(info['success'])), 'completion_time_seconds': completion_time or '',
+                'episode_length': info['episode_length'], 'reward': episode_reward,
+                'deaths': info.get('deaths', 0), 'checkpoints_reached': info.get('checkpoints_reached', 0)})
             elapsed = time.perf_counter() - start_time
             print(
                 f"Episode {episode}/{args.episodes} | "
@@ -135,10 +145,16 @@ def main():
     finally:
         env.close()
 
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open('w', newline='', encoding='utf-8') as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
     success_rate = sum(successes) / len(successes)
     average_completion_time = (
         statistics.fmean(completion_times) if completion_times else None
     )
+    print(f"Evaluation CSV: {args.output}")
     print(f"Success rate: {success_rate:.1%}")
     print(f"Average episode length: {statistics.fmean(lengths):.1f} steps")
     print(f"Average reward: {statistics.fmean(rewards):.2f}")

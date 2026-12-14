@@ -136,17 +136,23 @@ class PPOAgent:
 
     def act(self, observation, deterministic=False):
         tensor = self._observation_tensor(observation)
-        with torch.no_grad():
+        with torch.inference_mode():
             logits, values = self.network(tensor)
             distribution = Categorical(logits=logits)
             actions = logits.argmax(dim=-1) if deterministic else distribution.sample()
             log_probs = distribution.log_prob(actions)
-        return int(actions[0].item()), float(log_probs[0].item()), float(values[0].item())
+            # Transfer all three scalars together. Separate .item() calls each
+            # synchronize the device and add avoidable latency to every action.
+            result = torch.stack((
+                actions[0].to(dtype=values.dtype), log_probs[0], values[0]
+            )).cpu().tolist()
+        return int(result[0]), float(result[1]), float(result[2])
 
     def value(self, observation):
-        with torch.no_grad():
+        with torch.inference_mode():
             _, values = self.network(self._observation_tensor(observation))
-        return float(values[0].item())
+            result = values[0].cpu().item()
+        return float(result)
 
     def update(self, rollout):
         observations, actions, old_log_probs, advantages, returns = (
@@ -194,16 +200,22 @@ class PPOAgent:
                 completed_epochs += 1
             if early_stopped:
                 break
-        if not metrics:
-            raise RuntimeError("PPO KL safeguard stopped before an optimizer update")
+        # A KL safeguard may reject the very first minibatch. That is a valid
+        # no-op PPO update, not a fatal training error. Return explicit zero
+        # optimizer metrics so the trainer can log the event and continue.
         self.training_steps += len(metrics)
+        metric_means = (
+            np.mean(metrics, axis=0).tolist()
+            if metrics else [0.0, 0.0, 0.0, 0.0]
+        )
         return {
-            "loss": float(np.mean([m[0] for m in metrics])),
-            "policy_loss": float(np.mean([m[1] for m in metrics])),
-            "value_loss": float(np.mean([m[2] for m in metrics])),
-            "entropy": float(np.mean([m[3] for m in metrics])),
-            "approximate_kl": float(np.mean(kl_values)),
-            "clip_fraction": float(np.mean(clip_values)),
+            "loss": float(metric_means[0]),
+            "policy_loss": float(metric_means[1]),
+            "value_loss": float(metric_means[2]),
+            "entropy": float(metric_means[3]),
+            "approximate_kl": float(np.mean(kl_values)) if kl_values else 0.0,
+            "approximate_kl_max": float(np.max(kl_values)) if kl_values else 0.0,
+            "clip_fraction": float(np.mean(clip_values)) if clip_values else 0.0,
             "epochs_completed": completed_epochs,
             "kl_early_stopped": early_stopped,
             "optimizer_updates": len(metrics),

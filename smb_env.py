@@ -55,10 +55,10 @@ class SMBEnv(gym.Env):
         self.max_episode_steps = max_episode_steps
         self.config = config or DQNConfig()
         self.observation_mode = observation_mode or self.config.observation_mode
-        if self.observation_mode != 'local_grid':
-            raise ValueError("observation_mode must be 'local_grid'")
+        if self.observation_mode not in ('local_grid', 'pixels'):
+            raise ValueError("observation_mode must be 'local_grid' or 'pixels'")
         self.action_space = spaces.Discrete(len(ACTION_NAMES))
-        observation_size = 12 + 11 * 11 * 3
+        observation_size = 12 + 11 * 11 * 3 if self.observation_mode == 'local_grid' else 1
         self.observation_space = spaces.Box(
             low=-1.0, high=1.0, shape=(observation_size,), dtype=np.float32
         )
@@ -91,6 +91,7 @@ class SMBEnv(gym.Env):
             pygame.display.set_caption('Super Meat Boy DQN')
 
         self._build_level()
+        self._frame_surfaces = {}
 
     def _background_for_level(self, level_number):
         if level_number not in self._backgrounds:
@@ -118,6 +119,8 @@ class SMBEnv(gym.Env):
             raise ValueError(f"Level {self.level_number} has no player start tile ('P')")
         if not self.level.ckpts.sprites():
             raise ValueError(f"Level {self.level_number} has no goal tile ('T')")
+        self._build_masked_static_scene()
+        self._build_static_semantic_grid()
 
     @property
     def player(self):
@@ -199,6 +202,10 @@ class SMBEnv(gym.Env):
         return nearest
 
     def _get_observation(self):
+        if self.observation_mode == 'pixels':
+            # Pixel agents obtain visual state through get_frame; skip the unused
+            # local-grid calculation on every environment step.
+            return np.zeros(1, dtype=np.float32)
         player = self.player
         dx = (self.goal_rect.centerx - player.rect.centerx) / screen_width
         dy = (self.goal_rect.centery - player.rect.centery) / screen_height
@@ -228,17 +235,41 @@ class SMBEnv(gym.Env):
         ).astype(np.float32, copy=False)
         return np.concatenate((observation, self._get_local_semantic_grid().reshape(-1)))
 
-    def _get_local_semantic_grid(self):
-        """Return an 11x11x3 egocentric tile map around the player.
+    def _build_static_semantic_grid(self):
+        """Precompute immutable solid/slope occupancy in world tile coordinates."""
+        columns = math.ceil(screen_width / tile_size_x)
+        rows = math.ceil(screen_height / tile_size_y)
+        static_grid = np.zeros((rows, columns), dtype=np.float32)
+        for tile in (*self.level.tiles.sprites(), *self.level.diagonal_tiles.sprites()):
+            rect = tile.rect
+            left = max(0, int(rect.left // tile_size_x))
+            right = min(columns - 1, int(max(rect.left, rect.right - 1) // tile_size_x))
+            top = max(0, int(rect.top // tile_size_y))
+            bottom = min(rows - 1, int(max(rect.top, rect.bottom - 1) // tile_size_y))
+            if left <= right and top <= bottom:
+                static_grid[top:bottom + 1, left:right + 1] = 1.0
+        self._static_semantic_grid = static_grid
 
-        Channels: solid terrain (including coarse slope occupancy), hazards,
-        and the next objective (unvisited checkpoint, otherwise the goal).
-        Each channel is binary and aligned to the level's 10px tile grid.
-        """
+    def _get_local_semantic_grid(self):
+        """Return an 11x11x3 egocentric map with cached static terrain."""
         radius = 5
         grid = np.zeros((11, 11, 3), dtype=np.float32)
         center_col = int(self.player.rect.centerx // tile_size_x)
         center_row = int(self.player.rect.centery // tile_size_y)
+
+        world_left, world_top = center_col - radius, center_row - radius
+        world_right, world_bottom = world_left + 11, world_top + 11
+        src_left = max(0, world_left)
+        src_top = max(0, world_top)
+        src_right = min(self._static_semantic_grid.shape[1], world_right)
+        src_bottom = min(self._static_semantic_grid.shape[0], world_bottom)
+        if src_left < src_right and src_top < src_bottom:
+            dst_left, dst_top = src_left - world_left, src_top - world_top
+            grid[
+                dst_top:dst_top + (src_bottom - src_top),
+                dst_left:dst_left + (src_right - src_left),
+                0,
+            ] = self._static_semantic_grid[src_top:src_bottom, src_left:src_right]
 
         def mark_rect(rect, channel):
             left = int(rect.left // tile_size_x)
@@ -254,15 +285,8 @@ class SMBEnv(gym.Env):
                     if 0 <= local_col < 11:
                         grid[local_row, local_col, channel] = 1.0
 
-        for tile in self.level.tiles.sprites():
-            mark_rect(tile.rect, 0)
-        for tile in self.level.diagonal_tiles.sprites():
-            # The coarse grid marks a slope's tile as terrain; precise slope
-            # geometry remains visible to the pixel-based CNN observation.
-            mark_rect(tile.rect, 0)
         for hazard in self.level.hazards.sprites():
             mark_rect(hazard.rect, 1)
-
         _, _, target_rect = self._next_target()
         mark_rect(target_rect, 2)
         return grid
@@ -426,21 +450,30 @@ class SMBEnv(gym.Env):
             raise ValueError("Frame size must contain two positive integers")
 
         self._draw_masked_scene()
-        scaled_surface = pygame.transform.scale(self._surface, size)
+        scaled_surface = self._frame_surfaces.get(size)
+        if scaled_surface is None:
+            scaled_surface = pygame.Surface(size)
+            self._frame_surfaces[size] = scaled_surface
+        pygame.transform.scale(self._surface, size, scaled_surface)
         rgb = pygame.surfarray.array3d(scaled_surface).transpose(1, 0, 2)
         return rgb.copy()
 
-    def _draw_masked_scene(self):
-        self._surface.fill(MASK_BACKGROUND)
+    def _build_masked_static_scene(self):
+        """Rasterize immutable terrain once; only dynamic objects are drawn per frame."""
+        self._masked_static_surface = pygame.Surface((screen_width, screen_height))
+        self._masked_static_surface.fill(MASK_BACKGROUND)
         for tile in self.level.tiles:
-            pygame.draw.rect(self._surface, MASK_SOLID, tile.rect)
+            pygame.draw.rect(self._masked_static_surface, MASK_SOLID, tile.rect)
         for tile in self.level.diagonal_tiles:
             mask = pygame.mask.from_surface(tile.image)
             silhouette = mask.to_surface(
                 setcolor=MASK_SOLID,
                 unsetcolor=(*MASK_BACKGROUND, 0),
             )
-            self._surface.blit(silhouette, tile.rect)
+            self._masked_static_surface.blit(silhouette, tile.rect)
+
+    def _draw_masked_scene(self):
+        self._surface.blit(self._masked_static_surface, (0, 0))
         for hazard in self.level.hazards:
             pygame.draw.rect(self._surface, MASK_HAZARD, hazard.rect)
         for goal in self.level.ckpts:

@@ -21,3 +21,8 @@ htmlcov/
 !.env.example
 .vscode/
 .idea/
+
+# Generated research artifacts (keep datasets and checkpoints out of Git)
+/checkpoints/
+/data/demonstrations/
+*.npz

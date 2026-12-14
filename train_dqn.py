@@ -38,6 +38,15 @@ CSV_FIELDS = (
     'epsilon',
     'average_loss',
     'minimum_distance_to_goal',
+    'ppo_policy_loss',
+    'ppo_value_loss',
+    'ppo_entropy',
+    'ppo_approximate_kl',
+    'ppo_approximate_kl_max',
+    'ppo_clip_fraction',
+    'ppo_epochs_completed',
+    'ppo_kl_early_stopped',
+    'ppo_optimizer_updates',
 )
 
 INTEGER_FIELDS = {
@@ -48,6 +57,9 @@ INTEGER_FIELDS = {
     'deaths',
     'final_goal_reached',
     'environment_steps',
+    'ppo_epochs_completed',
+    'ppo_kl_early_stopped',
+    'ppo_optimizer_updates',
 }
 STATISTIC_DEFAULTS = {
     'episode': 0,
@@ -69,6 +81,15 @@ STATISTIC_DEFAULTS = {
     'epsilon': 0.0,
     'average_loss': 0.0,
     'minimum_distance_to_goal': 0.0,
+    'ppo_policy_loss': 0.0,
+    'ppo_value_loss': 0.0,
+    'ppo_entropy': 0.0,
+    'ppo_approximate_kl': 0.0,
+    'ppo_approximate_kl_max': 0.0,
+    'ppo_clip_fraction': 0.0,
+    'ppo_epochs_completed': 0,
+    'ppo_kl_early_stopped': 0,
+    'ppo_optimizer_updates': 0,
 }
 
 
@@ -250,6 +271,7 @@ def parse_args():
     parser.add_argument('--resume', nargs='?', const='auto', default=None, metavar='CHECKPOINT')
     parser.add_argument('--render', action='store_true', help='Render each training step.')
     parser.add_argument('--seed', type=int, default=defaults.seed)
+    parser.add_argument('--plot-interval', type=int, default=25, help='Refresh training plots every N episodes.')
     parser.add_argument(
         '--observation-mode', choices=('local_grid',),
         default='local_grid',
@@ -362,6 +384,8 @@ def main():
         sys.argv = original_argv
     if args.validation_interval <= 0:
         raise ValueError("validation-interval must be positive")
+    if args.plot_interval <= 0:
+        raise ValueError("plot-interval must be positive")
     if args.validation_episodes <= 0:
         raise ValueError("validation-episodes must be positive")
     if not 0.0 <= args.minimum_validation_success_rate <= 1.0:
@@ -494,6 +518,8 @@ def main():
             statistics_rows.append(episode_stats)
             write_episode(csv_path, episode_stats)
             completed_episode = episode
+            if episode % args.plot_interval == 0:
+                save_training_plot(statistics_rows, plot_path)
             completion_time = episode_stats['completion_time_seconds']
             completion_time_text = (
                 f'{completion_time:.2f}s' if completion_time is not None else 'n/a'

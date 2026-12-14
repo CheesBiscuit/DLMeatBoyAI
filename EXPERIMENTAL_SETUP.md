@@ -7,17 +7,18 @@ conditions and reporting requirements.
 
 ## Model status
 
-The repository currently implements two DQN agents:
+The maintained entry points implement four combinations:
 
 1. **DQN + MLP** using the `local_grid` vector observation (375 float values).
 2. **DQN + CNN** using four stacked semantic RGB frames (84 x 84 pixels per
    frame, three colour channels per frame).
+3. **PPO + MLP** using the same local-grid vector representation.
+4. **PPO + CNN** using four stacked semantic RGB frames and a shared
+   actor-critic network.
 
-**PPO + CNN is planned, not implemented in the current repository.** The
-intended PPO experiment will use the same semantic-frame preprocessing and CNN
-feature extractor as the pixel DQN, with PPO-specific actor and critic heads.
-That shared encoder arrangement still needs to be implemented and verified
-before the PPO comparison can be run.
+The unified entry point is `train.py`; PPO can also be trained directly with
+`train_ppo.py`. The CNN encoder is shared as an implementation component,
+but DQN and PPO maintain separate model parameters and training algorithms.
 
 The former 12-input, state-only MLP observation is not a maintained mode or a
 currently runnable baseline. The 12 original player-state features remain in
@@ -68,21 +69,22 @@ identical observations.
 
 ## Experimental questions
 
-The planned comparison has two related questions:
+The implemented comparison has two related questions:
 
-1. How do the implemented DQN + MLP and DQN + CNN agents compare when trained
-   on the same level and evaluated under the same environment conditions?
-2. Once implemented, how does PPO + CNN compare with DQN + CNN when the visual
-   preprocessing and CNN feature extractor are held constant?
+1. How do DQN + MLP and DQN + CNN compare when trained on the same level and
+   evaluated under the same environment conditions?
+2. How do PPO + CNN and DQN + CNN compare when the visual preprocessing and
+   CNN feature-extractor architecture are held constant?
 
 The first comparison changes both the observation representation and the
 network architecture. It measures the combined effect of those choices; it
 does not isolate the effect of MLP versus CNN architecture alone.
 
 The second comparison is intended to isolate the learning algorithm more
-cleanly. It is only a fair algorithm comparison if PPO and DQN use the same
-semantic-frame preprocessing and shared CNN feature extractor, with other
-environment and evaluation conditions held constant.
+cleanly. PPO and DQN use the same semantic-frame preprocessing and reusable
+CNN feature-extractor implementation, but have separately trained weights.
+Hold environment and evaluation conditions constant; report that the
+algorithm-specific optimization and update schedules remain different.
 
 ## Controls and reporting protocol
 
@@ -96,9 +98,9 @@ For every comparison:
   count alone. This matters particularly when the CNN trainer uses multiple
   parallel environments.
 - Use the same evaluation protocol and held-out evaluation seeds for all
-  agents. The current evaluation scripts do not expose an evaluation-seed
-  command-line option, so reproducible seeded evaluation requires that support
-  to be added before the final comparison.
+  agents. PPO supports a fixed validation seed through `--validation-seed`.
+  The DQN evaluation scripts should also expose explicit evaluation seeds
+  before final cross-algorithm results are reported.
 - Evaluate policies without exploration for the primary results. If additional
   stochastic evaluation is useful, report it separately and state its
   exploration setting.
@@ -120,13 +122,17 @@ difference rather than forcing an artificial match.
 
 - The MLP observation mode is `local_grid` only. The old `state` mode and
   its training/evaluation commands are no longer supported.
-- The unified training entry point is `train_dqn.py`; choose the MLP or CNN
-  with `--architecture mlp` or `--architecture cnn`. The CNN implementation
-  remains in `train_pixel_dqn.py`.
+- The unified training entry point is `train.py`; choose the algorithm with
+  `--algorithm dqn|ppo` and the representation with
+  `--architecture mlp|cnn`.
 - The current CNN evaluator is `evaluate_pixel_dqn.py`; the MLP evaluator is
   `evaluate.py`.
-- PPO + CNN is a future implementation task, not a currently executable
-  experiment.
+- PPO + MLP and PPO + CNN are implemented through `train_ppo.py`; use
+  `train.py --algorithm ppo --architecture mlp|cnn` for unified dispatch.
+- PPO logs policy/value losses, entropy, approximate KL, clip fraction,
+  epochs completed, KL early stops and optimizer update counts to its episode
+  CSV. It preserves the best observed greedy policy separately from a policy
+  that meets the configured reliability threshold.
 - The project unit tests were most recently reported as passing by the
   project owner. GPU/Slurm training has not yet been verified on the VSC
   cluster, so cluster execution should be treated as untested until a real
