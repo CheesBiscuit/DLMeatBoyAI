@@ -1,5 +1,6 @@
 """Train an MLP/CNN policy by supervised behavioral cloning."""
 import argparse
+import csv
 from pathlib import Path
 import numpy as np
 import torch
@@ -7,6 +8,45 @@ from torch import nn
 from torch.utils.data import DataLoader, Subset
 from actor_critic import ActorCriticNetwork
 from behavioral_cloning.trajectory_dataset import TrajectoryDataset
+
+
+def save_training_artifacts(history, output_path):
+    """Write BC epoch metrics and a compact loss/accuracy learning curve."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    metrics_path = output_path.with_name(output_path.stem + "_metrics.csv")
+    with metrics_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=list(history[0]))
+        writer.writeheader()
+        writer.writerows(history)
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    epochs = [row["epoch"] for row in history]
+    figure, axes = plt.subplots(1, 2, figsize=(10, 4), constrained_layout=True)
+    axes[0].plot(epochs, [row["train_loss"] for row in history], label="Train")
+    if any(row["validation_loss"] is not None for row in history):
+        axes[0].plot(epochs, [row["validation_loss"] for row in history], label="Validation")
+    axes[0].set_title("Behavioral-cloning loss")
+    axes[0].set_xlabel("Epoch")
+    axes[0].set_ylabel("Cross-entropy loss")
+    axes[0].legend()
+
+    axes[1].plot(epochs, [row["train_accuracy"] * 100 for row in history], label="Train")
+    if any(row["validation_accuracy"] is not None for row in history):
+        axes[1].plot(epochs, [row["validation_accuracy"] * 100 for row in history], label="Validation")
+    axes[1].set_title("Action-prediction accuracy")
+    axes[1].set_xlabel("Epoch")
+    axes[1].set_ylabel("Accuracy (%)")
+    axes[1].set_ylim(0, 100)
+    axes[1].legend()
+    for axis in axes:
+        axis.grid(True, alpha=0.25)
+
+    graph_path = output_path.with_name(output_path.stem + "_training.png")
+    figure.savefig(graph_path, dpi=160)
+    plt.close(figure)
 
 
 def main(argv=None):
@@ -19,11 +59,14 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--validation-fraction", type=float, default=0.2)
+    parser.add_argument("--plot-interval", type=int, default=1, help="Refresh BC plots every N epochs.")
     args = parser.parse_args(argv)
     if args.epochs <= 0 or args.batch_size <= 0 or args.learning_rate <= 0:
         raise ValueError("epochs, batch-size and learning-rate must be positive")
     if not 0 <= args.validation_fraction < 1:
         raise ValueError("validation-fraction must be in [0, 1)")
+    if args.plot_interval <= 0:
+        raise ValueError("plot-interval must be positive")
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     device = torch.device("cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device))
@@ -77,13 +120,18 @@ def main(argv=None):
                "validation_loss": validation_loss, "validation_accuracy": validation_accuracy}
         history.append(row)
         print(row)
+        if epoch % args.plot_interval == 0 or epoch == args.epochs:
+            save_training_artifacts(history, args.output)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     torch.save({"checkpoint_type": "behavioral_cloning_policy", "architecture": dataset.architecture,
         "action_count": dataset.action_count, "observation_size": observation_size,
         "network": model.state_dict(), "optimizer": optimizer.state_dict(), "epochs": args.epochs,
         "seed": args.seed, "dataset": str(args.dataset), "demonstration_episodes": int(len(episode_ids)),
         "transitions": len(dataset), "history": history}, args.output)
+    save_training_artifacts(history, args.output)
     print(f"Saved behavioral-cloning policy to {args.output}")
+    print(f"BC metrics: {args.output.with_name(args.output.stem + '_metrics.csv')}")
+    print(f"BC graph: {args.output.with_name(args.output.stem + '_training.png')}")
 
 
 if __name__ == "__main__":
