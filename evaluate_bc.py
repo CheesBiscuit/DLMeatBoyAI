@@ -1,5 +1,6 @@
 """Greedy evaluation of a behavioral-cloning policy."""
 import argparse
+import csv
 from pathlib import Path
 import torch
 from actor_critic import ActorCriticNetwork
@@ -15,6 +16,7 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=9000)
     parser.add_argument("--max-episode-steps", type=int, default=1000)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--output", type=Path, default=Path("evaluation/bc_evaluation.csv"))
     args = parser.parse_args(argv)
     if args.episodes <= 0:
         raise ValueError("episodes must be positive")
@@ -28,7 +30,7 @@ def main(argv=None):
     model.eval()
     env = SMBEnv(level=args.level, max_episode_steps=args.max_episode_steps,
                     observation_mode='pixels' if architecture == 'cnn' else 'local_grid')
-    successes, lengths, rewards = 0, [], []
+    successes, lengths, rewards, rows = 0, [], [], []
     try:
         for episode in range(args.episodes):
             observation, _ = env.reset(seed=args.seed + episode)
@@ -43,13 +45,24 @@ def main(argv=None):
                 observation, reward, terminated, truncated, info = env.step(action)
                 total_reward += reward
                 state = stack.append(env.get_frame((FRAME_SIZE, FRAME_SIZE))) if stack is not None else observation
-            successes += int(bool(info.get("success")))
-            if info.get("success"):
-                lengths.append(info["episode_length"] / env.metadata["render_fps"])
+            success = bool(info.get("success"))
+            completion_time = info["episode_length"] / env.metadata["render_fps"] if success else None
+            successes += int(success)
+            if completion_time is not None:
+                lengths.append(completion_time)
             rewards.append(total_reward)
+            rows.append({"episode": episode + 1, "seed": args.seed + episode,
+                "success": int(success), "completion_time_seconds": completion_time or "",
+                "episode_length": info.get("episode_length", 0), "reward": total_reward,
+                "deaths": info.get("deaths", 0), "checkpoints_reached": info.get("checkpoints_reached", 0)})
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
         print({"successes": successes, "episodes": args.episodes, "success_rate": successes / args.episodes,
                "mean_success_time_seconds": sum(lengths) / len(lengths) if lengths else None,
-               "mean_reward": sum(rewards) / len(rewards)})
+               "mean_reward": sum(rewards) / len(rewards), "csv": str(args.output)})
     finally:
         env.close()
 
