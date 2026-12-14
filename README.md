@@ -148,3 +148,8 @@ python evaluate_ppo.py --checkpoint checkpoints/cnn_ppo/level_1/run_<RUN_ID>/bes
 ```
 
 The collector retains successful episodes only and records source-checkpoint metadata. Behavioral cloning supports both MLP and CNN observations. PPO initialization loads the complete actor-critic weights from BC and creates a fresh PPO optimizer; subsequent learning uses PPO's on-policy updates. See [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md) for the full protocol, fair baselines, metrics, and limitations.
+
+
+## Faster CNN rollouts
+
+CNN workflows now request the pixel-only environment observation mode. This avoids computing the unused 375-value local-grid observation on every step. Static terrain masks and the MLP semantic terrain grid are precomputed when a level is loaded, and the 84×84 scaling surface is reused between frames. Keep rendering disabled during training (the default); enabling `--render` intentionally limits the loop to the display frame rate.
