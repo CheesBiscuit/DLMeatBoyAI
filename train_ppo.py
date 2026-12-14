@@ -42,6 +42,7 @@ def parse_args(argv=None):
     parser.add_argument('--minibatch-size', type=int, default=defaults.minibatch_size)
     parser.add_argument('--learning-rate', type=float, default=defaults.learning_rate)
     parser.add_argument('--validation-interval', type=int, default=100)
+    parser.add_argument('--plot-interval', type=int, default=25, help='Refresh training plots every N episodes.')
     # SMBEnv has no randomness, so greedy validation episodes are identical; 1 is enough.
     parser.add_argument('--validation-episodes', type=int, default=1)
     parser.add_argument('--validation-seed', type=int, default=None,
@@ -120,8 +121,8 @@ def _mean_update_metric(updates, key):
 
 def main(argv=None):
     args = parse_args(argv)
-    if args.validation_interval <= 0 or args.validation_episodes <= 0:
-        raise ValueError('validation interval and episode count must be positive')
+    if args.validation_interval <= 0 or args.validation_episodes <= 0 or args.plot_interval <= 0:
+        raise ValueError('validation, plotting intervals and episode count must be positive')
     if not 0 <= args.minimum_validation_success_rate <= 1:
         raise ValueError('minimum validation success rate must be in [0, 1]')
     config = replace(
@@ -286,6 +287,8 @@ def main(argv=None):
                 }
                 rows.append(episode_stats)
                 write_episode(csv_path, episode_stats)
+                if completed_episode % args.plot_interval == 0:
+                    save_training_plot(rows, plot_path)
                 completion = episode_stats['completion_time_seconds']
                 summary = (
                     f"Episode {completed_episode}/{config.episodes} | "
