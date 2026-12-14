@@ -133,3 +133,17 @@ python reset_progress.py
 
 The reset utility lists the files first and asks for confirmation before
 deleting them.
+
+
+## Proposal research pipeline: DQN → behavioral cloning → PPO
+
+The proposal's sequential-learning experiment is implemented in the research branch. First train a DQN policy, collect successful trajectories, train a supervised behavioral-cloning policy, and initialize PPO from that policy:
+
+```bash
+python collect_demonstrations.py --architecture cnn --level 1 --checkpoint checkpoints/pixel_dqn/level_1/run_<RUN_ID>/best.pt --episodes 500 --output data/demonstrations/level1_cnn.npz
+python train_bc.py --dataset data/demonstrations/level1_cnn.npz --output checkpoints/behavioral_cloning/level1_cnn.pt
+python evaluate_bc.py --checkpoint checkpoints/behavioral_cloning/level1_cnn.pt --level 1 --episodes 50
+python train.py --algorithm ppo --architecture cnn --level 1 --initialize-from-bc checkpoints/behavioral_cloning/level1_cnn.pt
+```
+
+The collector retains successful episodes only and records source-checkpoint metadata. Behavioral cloning supports both MLP and CNN observations. PPO initialization loads the complete actor-critic weights from BC and creates a fresh PPO optimizer; subsequent learning uses PPO's on-policy updates. See [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md) for the full protocol, fair baselines, metrics, and limitations.
