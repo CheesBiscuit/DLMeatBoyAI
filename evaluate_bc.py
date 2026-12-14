@@ -26,7 +26,8 @@ def main(argv=None):
     model = ActorCriticNetwork(architecture, checkpoint["action_count"], observation_size=checkpoint.get("observation_size")).to(device)
     model.load_state_dict(checkpoint["network"])
     model.eval()
-    env = SMBEnv(level=args.level, max_episode_steps=args.max_episode_steps,\n                    observation_mode='pixels' if architecture == 'cnn' else 'local_grid')
+    env = SMBEnv(level=args.level, max_episode_steps=args.max_episode_steps,
+                    observation_mode='pixels' if architecture == 'cnn' else 'local_grid')
     successes, lengths, rewards = 0, [], []
     try:
         for episode in range(args.episodes):
