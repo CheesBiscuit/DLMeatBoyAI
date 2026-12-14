@@ -55,6 +55,34 @@ class DQNEnvironmentTests(unittest.TestCase):
         finally:
             env.close()
 
+    def test_pixel_observation_mode_skips_local_grid_and_returns_placeholder(self):
+        env = SMBEnv(level=2, max_episode_steps=5, observation_mode='pixels')
+        try:
+            observation, _ = env.reset(seed=123)
+            self.assertEqual(observation.shape, (1,))
+            self.assertEqual(env.observation_space.shape, (1,))
+            self.assertTrue(env.observation_space.contains(observation))
+            with patch.object(env, '_get_local_semantic_grid', side_effect=AssertionError('unused grid computed')):
+                next_observation, _, _, _, _ = env.step(0)
+            self.assertEqual(next_observation.shape, (1,))
+        finally:
+            env.close()
+
+    def test_pixel_frame_capture_reuses_static_terrain_and_returns_rgb(self):
+        env = SMBEnv(level=2, max_episode_steps=5, observation_mode='pixels')
+        try:
+            env.reset(seed=123)
+            cached_surface = env._masked_static_surface
+            first = env.get_frame((84, 84))
+            second = env.get_frame((84, 84))
+            self.assertIs(env._masked_static_surface, cached_surface)
+            self.assertEqual(first.shape, (84, 84, 3))
+            self.assertEqual(first.dtype, np.uint8)
+            self.assertEqual(second.shape, (84, 84, 3))
+            self.assertIn((84, 84), env._frame_surfaces)
+        finally:
+            env.close()
+
     def test_legacy_state_observation_mode_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'local_grid'):
             DQNConfig(observation_mode='state')
