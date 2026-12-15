@@ -77,7 +77,6 @@ def main():
 
     env = SMBEnv(
         level=args.level,
-        render_mode='human',
         max_episode_steps=max_episode_steps,
         config=config,
         observation_mode=config.observation_mode,
@@ -124,7 +123,6 @@ def main():
                 action = agent.select_action(state, explore=False)
                 state, reward, terminated, truncated, info = env.step(action)
                 episode_reward += reward
-                env.render()
 
             rewards.append(episode_reward)
             lengths.append(info['episode_length'])

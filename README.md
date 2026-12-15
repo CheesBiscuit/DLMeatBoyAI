@@ -179,3 +179,49 @@ imitation, not game completion.
 ## Faster CNN rollouts
 
 CNN workflows now request the pixel-only environment observation mode. This avoids computing the unused 375-value local-grid observation on every step. Static terrain masks and the MLP semantic terrain grid are precomputed when a level is loaded, and the 84×84 scaling surface is reused between frames. Keep rendering disabled during training (the default); enabling `--render` intentionally limits the loop to the display frame rate.
+
+## Automated multi-level research run
+
+Run a balanced comparison of all four maintained agents (DQN/PPO x MLP/CNN)
+without training all eight levels:
+
+```powershell
+python run_research_experiment.py
+```
+
+The default matrix is **3 levels (1, 2, 3) x 2 training seeds x 4 agents = 24
+training runs**. Each run is trained in resumable 100-episode chunks, in
+round-robin order, for at most 1,000 episodes. The default training wall-clock
+budget is 3.5 hours; evaluation and report generation happen after the
+training budget. A run stops early once its trainer has saved a policy that
+meets the 90% greedy-validation threshold. If the time budget expires, the
+runner evaluates every checkpoint already produced and records incomplete or
+unvalidated runs rather than silently presenting them as successful.
+
+Useful options:
+
+```powershell
+python run_research_experiment.py --levels 1,2,3 --seeds 0,1 --max-hours 3.5
+python run_research_experiment.py --levels 1,4,7 --seeds 0,1 --episodes 1500
+python run_research_experiment.py --dry-run
+```
+
+Results are written under `research_results/full_run/`: per-run greedy
+evaluation CSVs, seed-aggregated evaluations, `research_summary.csv`,
+`run_manifest.json`, and per-level poster graphs. Only threshold-validated
+policies enter the poster comparison; available but unvalidated checkpoints
+are still evaluated and clearly marked in the summary. The manifest records
+the selected levels/seeds, run status, checkpoints and training time. Existing model hyperparameters are retained as the baseline;
+rendering is disabled, training plots are refreshed infrequently, and
+validation uses one episode because the current environment's reset/gameplay
+is deterministic. The CNN-DQN parallel-environment count defaults to one;
+increase `--num-agents` only after benchmarking throughput on your machine.
+
+The 3.5-hour limit applies to the training phase, not final evaluation. It is
+a soft limit: the current training chunk is allowed to finish so the trainer
+can save a consistent checkpoint. A time-limited or episode-capped run is not
+automatically a satisfactory result; check `checkpoint_status` and the
+per-method success rates before using the results in a poster. This runner
+compares the four scratch-trained baselines; the separate DQN -> behavioral
+cloning -> PPO proposal pipeline remains a distinct experiment.
+

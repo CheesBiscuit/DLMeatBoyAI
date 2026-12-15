@@ -79,7 +79,6 @@ def main():
     evaluation_seed = config.seed + 1 if args.seed is None else args.seed
     env = SMBEnv(
         level=args.level,
-        render_mode='human',
         max_episode_steps=max_episode_steps,
         config=config,
     )
@@ -126,7 +125,6 @@ def main():
                 _, reward, terminated, truncated, info = env.step(action)
                 state = stack.append(env.get_frame((FRAME_SIZE, FRAME_SIZE)))
                 episode_reward += reward
-                env.render()
             rewards.append(episode_reward)
             lengths.append(info['episode_length'])
             successes.append(info['success'])
