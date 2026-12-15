@@ -207,9 +207,11 @@ python run_research_experiment.py --dry-run
 ```
 
 Results are written under `research_results/full_run/`: per-run greedy
-evaluation CSVs, `research_summary.csv`, and `run_manifest.json`. The
-manifest records the selected levels/seeds, run status, checkpoints and
-training time. Existing model hyperparameters are retained as the baseline;
+evaluation CSVs, seed-aggregated evaluations, `research_summary.csv`,
+`run_manifest.json`, and per-level poster graphs. Only threshold-validated
+policies enter the poster comparison; available but unvalidated checkpoints
+are still evaluated and clearly marked in the summary. The manifest records
+the selected levels/seeds, run status, checkpoints and training time. Existing model hyperparameters are retained as the baseline;
 rendering is disabled, training plots are refreshed infrequently, and
 validation uses one episode because the current environment's reset/gameplay
 is deterministic. The CNN-DQN parallel-environment count defaults to one;
