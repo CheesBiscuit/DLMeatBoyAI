@@ -197,6 +197,7 @@ def evaluate_run(run: Run, args: argparse.Namespace) -> None:
 
 def aggregate_results(runs: list[Run], args: argparse.Namespace) -> None:
     summary_rows = []
+    grouped_rows: dict[tuple[str, int], list[dict[str, str]]] = {}
     for run in runs:
         if not run.evaluation_csv:
             continue
@@ -218,6 +219,10 @@ def aggregate_results(runs: list[Run], args: argparse.Namespace) -> None:
             "checkpoint": run.best_checkpoint or run.best_observed_checkpoint or run.latest_checkpoint,
             "evaluation_csv": run.evaluation_csv,
         })
+        # Only threshold-validated policies enter the poster comparison.
+        if run.best_checkpoint:
+            grouped_rows.setdefault((run.label, run.level), []).extend(rows)
+
     args.output_dir.mkdir(parents=True, exist_ok=True)
     summary_path = args.output_dir / "research_summary.csv"
     if summary_rows:
@@ -225,14 +230,37 @@ def aggregate_results(runs: list[Run], args: argparse.Namespace) -> None:
             writer = csv.DictWriter(file, fieldnames=list(summary_rows[0]))
             writer.writeheader()
             writer.writerows(summary_rows)
+
+    aggregate_dir = args.output_dir / "aggregated_evaluation"
+    aggregate_dir.mkdir(parents=True, exist_ok=True)
+    for (label, level), rows in grouped_rows.items():
+        aggregate_path = aggregate_dir / f"{label.lower().replace('-', '_')}_level{level}.csv"
+        with aggregate_path.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+
+    # Reuse the repository's existing poster plotter, separately per level so
+    # a difficult map cannot be hidden by averaging it with an easier one.
+    for level in sorted({level for _, level in grouped_rows}):
+        command = [sys.executable, "plot_poster_comparison.py", "--output-dir",
+                   str(args.output_dir / "poster_graphs" / f"level_{level}")]
+        for label in [item[2] for item in CONFIGURATIONS]:
+            aggregate_path = aggregate_dir / f"{label.lower().replace('-', '_')}_level{level}.csv"
+            if aggregate_path.exists():
+                command += ["--evaluation", f"{label}={aggregate_path}"]
+        if len(command) > 5:
+            run_command(command, ROOT)
+
     write_json(args.output_dir / "run_manifest.json", {
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "configuration": vars(args),
         "runs": [asdict(run) for run in runs],
     })
     print(f"\nResearch summary: {summary_path}")
+    print(f"Aggregated evaluations: {aggregate_dir}")
+    print(f"Poster graphs: {args.output_dir / 'poster_graphs'}")
     print(f"Run manifest: {args.output_dir / 'run_manifest.json'}")
-
 
 def main() -> int:
     args = parse_args()
